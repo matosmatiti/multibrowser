@@ -48,7 +48,7 @@ function startDrag(e,t,d){
 }
 function setDot(d,icon,fb){if(icon&&icon.startsWith('img:')){d.textContent='';d.style.background='transparent';const im=document.createElement('img');im.src=icon.slice(4);d.append(im)}else if(icon&&icon.startsWith('emoji:'))d.textContent=icon.slice(6);else d.textContent=icon||fb}
 function tab(t,w){const cmp=w&&w<110&&!t.pinned;
- const d=el('div',null,'tab'+(t.id===S.active?' act':'')+(cmp?' cmp':'')+(t.pinned?' pin':'')+(selected.has(t.id)?' sel':'')+((t.audible&&!t.muted)?' aud':'')+(seen.has(t.id)?'':' new'));d.style.setProperty('--c',t.color);d.title=t.title;
+ const d=el('div',null,'tab'+(t.id===S.active?' act':'')+(cmp?' cmp':'')+(t.pinned?' pin':'')+(selected.has(t.id)?' sel':'')+(t.sleep?' zz':'')+((t.audible&&!t.muted)?' aud':'')+(seen.has(t.id)?'':' new'));d.style.setProperty('--c',t.color);d.title=t.title;
  let lead=el('span',null,'dot');setDot(lead,t.kindIcon||(S.icons&&S.icons[t.pid]),t.letter);if(t.loading){lead=el('span',null,'spin');lead.style.setProperty('--c',t.color)}d.append(lead);{const fi=t.fav&&FAVD[t.fav];if(fi){const im=document.createElement('img');im.className='fav';im.src=fi;im.alt='';im.draggable=false;d.append(im)}}d.append(el('span',t.title,'ttl'));
  if(t.audible||t.muted){const a=el('button',null,'au');a.innerHTML=t.muted?MUT:SPK;a.title=t.muted?'Включить звук':'Отключить звук';a.onclick=e=>{e.stopPropagation();api.muteTab(t.id)};a.onpointerdown=e=>e.stopPropagation();d.append(a)}
  const x=el('button',null,'x');x.innerHTML=XI;x.title='Закрыть (Ctrl+W)';x.onclick=e=>{e.stopPropagation();api.closeTab(t.id)};d.append(x);
@@ -82,7 +82,7 @@ function render(){
     x.onclick=()=>api.scToggle({sid:f.id,pid:S.apid,on:!f.on});B.append(x)}}}
  for(const id of [...selected])if(!S.tabs.some(x=>x.id===id))selected.delete(id);
  const ik=Object.keys(S.icons||{}).map(k=>k+':'+(S.icons[k]||'').length).join();
- const key=JSON.stringify([ik,[...selected],S.mode,S.active,w,S.tabs.map(t=>[t.id,t.title,t.color,t.letter,t.audible,t.muted,t.pinned,t.loading,t.fav]),side?S.profiles:0]);
+ const key=JSON.stringify([ik,[...selected],S.mode,S.active,w,S.tabs.map(t=>[t.id,t.title,t.color,t.letter,t.audible,t.muted,t.pinned,t.loading,t.fav,t.sleep]),side?S.profiles:0]);
  if(key===lastKey||dragging)return;lastKey=key;
  const T=$('tabs'),G=$('groups');T.replaceChildren();G.replaceChildren();
  if(!side){for(const t of S.tabs)T.append(tab(t,w));const act=T.querySelector('.act');if(act)act.scrollIntoView({block:'nearest',inline:'nearest'})}

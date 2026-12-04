@@ -4,7 +4,7 @@ const ic=$('ic');
 if(icon.startsWith('img:')){const i=document.createElement('img');i.src=icon.slice(4);ic.append(i)}
 else{ic.style.background=color;ic.textContent=icon.startsWith('emoji:')?icon.slice(6):name[0].toUpperCase()}
 $('f').onsubmit=e=>{e.preventDefault();const v=$('s').value.trim();if(!v)return;
- location.href=/^https?:\/\//i.test(v)?v:(/^[^\s]+\.[^\s]{2,}$/.test(v)?'https://'+v:sp+encodeURIComponent(v))};
+ location.href=/^https?:\/\//i.test(v)?v:(/^[^\s]+\.[^\s]{2,}$/.test(v)?'https://'+v:(sp.includes('%s')?sp.replace('%s',encodeURIComponent(v)):sp+encodeURIComponent(v)))};
 const SV=[['https://ipwho.is/',j=>j.success===false?null:{ip:j.ip,cc:j.country_code,city:j.city,tz:j.timezone&&j.timezone.id,org:j.connection&&(j.connection.isp||j.connection.org)}],
  ['https://api.ip.sb/geoip',j=>({ip:j.ip,cc:j.country_code,city:j.city,tz:j.timezone,org:j.organization||j.isp})],
  ['https://ipinfo.io/json',j=>({ip:j.ip,cc:j.country,city:j.city,tz:j.timezone,org:j.org})]];

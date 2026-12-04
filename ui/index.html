@@ -64,10 +64,11 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 14px
 <label class="cb"><input type="checkbox" id="fpcv"> Шум canvas</label><label class="cb"><input type="checkbox" id="fpau"> Шум аудио</label>
 <select id="fprtc" aria-label="WebRTC"><option value="">WebRTC: авто (только через прокси)</option><option value="proxy">WebRTC: только через прокси</option><option value="public">WebRTC: только публичный адрес</option><option value="default">WebRTC: как в Chrome (может раскрыть IP)</option></select>
 <input id="etz" list="tzl" size="24" placeholder="Часовой пояс (пусто = как есть)" aria-label="Часовой пояс"><datalist id="tzl"></datalist><select id="elang" aria-label="Язык"></select>
+<select id="geomode" aria-label="Геолокация"><option value="">Геолокация: по IP последней проверки (авто)</option><option value="manual">Геолокация: вручную</option><option value="off">Геолокация: не подменять</option></select><span id="geoxy" hidden><input id="geolat" size="10" placeholder="широта" aria-label="Широта"> <input id="geolon" size="10" placeholder="долгота" aria-label="Долгота"></span>
 <div class="full m">Часовой пояс и язык можно подобрать автоматически кнопкой «Проверить» в списке профилей: «Применить часовой пояс и язык».</div>
 <div class="full"><b>Сайты и разрешения</b></div>
 <label class="full cb"><input type="checkbox" id="ent"> Разрешать сайтам показывать уведомления</label>
-<div class="full"><button id="erp">Сбросить запомненные разрешения сайтов</button></div>
+<div class="full"><button id="erp">Сбросить все запомненные разрешения сайтов</button></div><div id="eperms" class="full"></div>
 <div class="full"><b>Скрипты</b></div>
 <div class="full m">Скрипты этого профиля (из библиотеки): <button id="esm">Открыть библиотеку</button></div><div id="esl" class="full"></div>
 <label class="full m" for="eacr"><input type="checkbox" id="eac"> Свои правила автонажатия кнопок (сайт | текст кнопки или CSS-селектор | задержка, мс)</label>
