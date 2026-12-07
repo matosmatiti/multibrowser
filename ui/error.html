@@ -1,0 +1,16 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Не удалось открыть страницу</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--p:#f3f4f7;--t:#1b1f2a;--m:#5b6478;--b:#d8dce6;--a:#2f6fe4;--r:#d64545}
+@media(prefers-color-scheme:dark){:root{--bg:#12151c;--p:#181c25;--t:#e6e9f0;--m:#8b93a5;--b:#262b37;--a:#4c8dff;--r:#ff6b6b}}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--t);font:14px/1.55 "Segoe UI",system-ui,sans-serif}
+main{width:min(560px,92vw)}.ic{width:54px;height:54px;border-radius:14px;background:var(--p);border:1px solid var(--b);display:flex;align-items:center;justify-content:center;font-size:26px;margin-bottom:16px}
+h1{font-size:22px;margin:0 0 8px}p{margin:8px 0;color:var(--m)}.u{word-break:break-all;color:var(--t);background:var(--p);border:1px solid var(--b);border-radius:8px;padding:8px 12px;margin:14px 0}
+.hint{border-left:3px solid var(--a);padding:8px 12px;background:var(--p);border-radius:0 8px 8px 0;margin:14px 0;color:var(--t)}.warn{border-left-color:var(--r)}
+button{font:inherit;color:var(--t);background:var(--bg);border:1px solid var(--b);border-radius:8px;padding:8px 16px;cursor:pointer;margin:6px 8px 0 0;transition:background .12s,transform .06s}button:hover{background:var(--p)}button:active{transform:scale(.97)}
+button.p{background:var(--a);border-color:var(--a);color:#0b1220;font-weight:600}button.d{border-color:var(--r);color:var(--r)}.code{font-size:12px;color:var(--m);margin-top:18px}[hidden]{display:none!important}
+</style></head><body><main>
+<div class="ic" id="ic">⚠</div><h1 id="h"></h1><p id="d"></p><div class="u" id="u"></div><div class="hint" id="hint" hidden></div>
+<div><button class="p" id="retry">Повторить</button><button class="d" id="proceed" hidden>Всё равно открыть (небезопасно)</button></div>
+<div class="code" id="code"></div></main><script src="error.js"></script></body></html>

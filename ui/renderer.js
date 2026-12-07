@@ -64,6 +64,10 @@ $('btr').onclick=async()=>{const t=$('bt').value.trim();if(!t)return;await api.p
 $('bo').onclick=()=>api.openProfiles({ids:[...sel]});$('bow').onclick=()=>api.openProfiles({ids:[...sel],newWindow:true});
 $('bd').onclick=async()=>{if(await api.confirm('Удалить выбранные профили ('+sel.size+')?')){for(const id of [...sel])await api.remove(id);sel.clear();refresh()}};
 $('bx').onclick=()=>{sel.clear();draw()};
+$('bpx').onclick=()=>{$('bpxbox').hidden=!$('bpxbox').hidden;$('bpxm').textContent=''};
+$('bpxx').onclick=()=>{$('bpxbox').hidden=true};
+$('bpxgo').onclick=async()=>{const r=await api.bulkProxy({ids:[...sel],text:$('bpxt').value,repeat:$('bpxr').checked});
+ $('bpxm').textContent=r.error?r.error:'Назначено профилям: '+r.n+(r.bad?'; не распознано строк: '+r.bad:'')+(r.left?'; осталось прокси: '+r.left:'');if(!r.error)refresh()};
 $('bchk').onclick=async()=>{const b=$('bchk'),n=sel.size;b.disabled=true;b.textContent='Проверяю ('+n+')…';try{const r=await api.checkMany([...sel])}finally{b.disabled=false;b.textContent='Проверить подключение';refresh()}};
 $('bdup').onclick=async()=>{await api.profDuplicate([...sel]);sel.clear();refresh()};
 // ---- новый профиль

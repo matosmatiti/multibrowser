@@ -15,7 +15,7 @@ process.on('uncaughtException',e=>{try{log('uncaught: '+(e&&e.stack||e))}catch{}
 process.on('unhandledRejection',e=>{try{log('unhandled rejection: '+(e&&e.stack||e))}catch{}});
 try{let sd='force';try{sd=JSON.parse(fs.readFileSync(SETF(),'utf8')).siteDark||'force'}catch{}if(sd==='force')app.commandLine.appendSwitch('enable-features','WebContentsForceDark')}catch{}   // сайты по умолчанию в тёмной теме
 try{app.commandLine.appendSwitch('disable-features','CalculateNativeWinOcclusion,IntensiveWakeUpThrottling');if(!EARLY.ecoBg)['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'].forEach(x=>app.commandLine.appendSwitch(x))}catch{}   // страницы не уходят в экономный режим
-const DEF={search:'google',home:'google',customHome:'',theme:'dark',siteDark:'force',adblock:true,restore:true,autoUpdate:true,downloadDir:'',bmBar:false,keepHistory:true,dlToast:true,translateTo:'ru',openBg:true,uaVersion:'',apiOn:false,apiPort:35777,autoBackup:false,autoBackupDir:'',autoBackupDays:7,taskbarBadge:true,restoreMode:'lazy',restoreEnhanced:true,windowStart:'last',stats:true,trimCache:true,cacheMB:150,noGpu:false,ecoBg:false,searchCustom:'',ver:2};
+const DEF={search:'google',home:'google',customHome:'',theme:'dark',siteDark:'force',adblock:true,restore:true,autoUpdate:true,downloadDir:'',bmBar:false,keepHistory:true,dlToast:true,translateTo:'ru',openBg:true,uaVersion:'',apiOn:false,apiPort:35777,autoBackup:false,autoBackupDir:'',autoBackupDays:7,taskbarBadge:true,restoreMode:'lazy',restoreEnhanced:true,windowStart:'last',stats:true,trimCache:true,cacheMB:150,noGpu:false,ecoBg:false,searchCustom:'',autoStart:false,ver:2};
 const ENG={google:'https://www.google.com/search?q=',duckduckgo:'https://duckduckgo.com/?q=',bing:'https://www.bing.com/search?q='};
 let cfg={...DEF},manual=false;
 const loadCfg=()=>{try{cfg={...DEF,...JSON.parse(fs.readFileSync(SETF(),'utf8'))}}catch{cfg={...DEF}}
@@ -232,6 +232,7 @@ function pushTabs(){
  if(pg)lastPid=t.pid;
  const pgOf=id=>Object.values(PAGES).find(x=>x.pid===id),nm=id=>pgOf(id)?pgOf(id).title:(all.find(p=>p.id===id)||{name:'?'}).name;
  const col=id=>id[0]==='_'?'#8b93a5':colorOf(id);
+ {const pr=pg?all.find(q=>q.id===t.pid):null,ttl=(pr?pr.name+' — ':'')+((t&&t.title)||'MultiBrowser');if(curW&&curW.__ttl!==ttl){curW.__ttl=ttl;try{win.setTitle(ttl.slice(0,120))}catch{}}}   // заголовок окна: профиль и страница (видно в Alt+Tab и на панели задач)
  sendFavs();win.webContents.send('tabs',{mode,active,incognito:!!(curW&&curW.incognito),apid:pg?t.pid:null,favs:favList(pg?prof(t.pid):null),busy:(curW&&curW.busy)||'',blocked:(t&&t.blocked)||0,adOn:!!cfg.adblock,loading:!!(t&&!t.kind&&t.loading),waiting:!!(t&&t.ready===false)||!!(curW&&curW.busy),starred:!!(pg&&bookmarks.some(b=>b.url===t.url)),url:pg?t.url:'',canBack:nh?nh.canGoBack():false,canFwd:nh?nh.canGoForward():false,
   profiles:[...new Set(tabs.map(x=>x.pid))].map(id=>({id,name:nm(id),color:col(id),icon:pgOf(id)?pgOf(id).icon:(iconOf(id)||null)})),
   icons:Object.fromEntries([...new Set(tabs.filter(x=>!x.kind).map(x=>x.pid))].map(id=>[id,iconOf(id)]).filter(x=>x[1])),
@@ -261,8 +262,13 @@ async function newTab(pid,url,bg,afterId,defer){
  on('did-start-navigation',(e,u,inPlace,main)=>{if(main&&!inPlace){t.blocked=0;t.translated=false;if(t.badge){t.badge=0;updateBadges()}userDocStart(t,u);adCosmetics(t,u);applyDark(t,u);try{const o=new URL(u).origin;if(o!==t.__org){t.__org=o;t.favId='';t.favData=''}}catch{}}});
  on('context-menu',(e,pr)=>ctxMenu(t,pr));
  on('console-message',(...a)=>{const ev=a[0]||{},msg=typeof a[2]==='string'?a[2]:ev.message;if(typeof msg!=='string'||msg.charCodeAt(0)!==1)return;const kind=msg.slice(1,4),data=msg.slice(4);
-  if(kind==='MBN')notifyMsg(wc,data,ev.frame);else if(kind==='MBP')pasteImage(wc,ev.frame);else if(kind==='MBB'){try{const o=JSON.parse(data);t.badge=Math.max(0,Math.min(9999,Math.round(o.n<0?1:o.n)||0));updateBadges()}catch{}}else if(kind==='MBF'){try{fileChooser(t,wc,JSON.parse(data))}catch{}}else if(kind==='MBL'){try{const o=JSON.parse(data);if(/^https?:/i.test(o.u))newTab(t.pid,o.u,!!o.bg,t.id)}catch{}}});
+  if(kind==='MBN')notifyMsg(wc,data,ev.frame);else if(kind==='MBP')pasteImage(wc,ev.frame);else if(kind==='MBB'){try{const o=JSON.parse(data);t.badge=Math.max(0,Math.min(9999,Math.round(o.n<0?1:o.n)||0));updateBadges()}catch{}}else if(kind==='MBF'){try{fileChooser(t,wc,JSON.parse(data))}catch{}}else if(kind==='MBA'){try{const o=JSON.parse(data),h=new URL(o.url).hostname;   // «Продолжить небезопасно» принимается только со страницы ошибки и только для адреса, который не открылся
+   if(/error\.html/.test(wc.getURL())&&o.url===t.failUrl){certAllow.add(t.pid+'|'+h);wc.loadURL(o.url)}}catch{}}else if(kind==='MBL'){try{const o=JSON.parse(data);if(/^https?:/i.test(o.u))newTab(t.pid,o.u,!!o.bg,t.id)}catch{}}});
  on('page-favicon-updated',(e,icons)=>favFetch(t,icons));
+ on('did-fail-load',(e,code,desc,url,isMain)=>{   // страница не открылась: понятное объяснение вместо пустого окна
+  if(!isMain||code===-3||code===0||!/^https?:/i.test(url||''))return;
+  const q=prof(t.pid)||{};t.failUrl=url;
+  setTimeout(()=>{try{if(!wc.isDestroyed()&&useW(t.W))wc.loadFile('ui/error.html',{query:{code:String(code),desc:String(desc||''),url,prof:q.name||'',via:q.id?connKind(q):''}})}catch{}},0)});
  const au=()=>{const a=wc.isCurrentlyAudible(),m=wc.isAudioMuted();if(t.audible!==a||t.muted!==m){t.audible=a;t.muted=m;if(useW(t.W))pushTabs()}};
  on('audio-state-changed',au);on('media-started-playing',au);on('media-paused',au);
  on('enter-html-full-screen',()=>{t.fs=true;win.setFullScreen(true);layout()});on('leave-html-full-screen',()=>{t.fs=false;win.setFullScreen(false);layout()});
@@ -275,7 +281,7 @@ async function newTab(pid,url,bg,afterId,defer){
  on('dom-ready',()=>{runScripts(wc,pid,'dom-ready');setTimeout(()=>detectDark(t),250)});on('did-finish-load',()=>{runScripts(wc,pid,'load');setTimeout(()=>detectDark(t),400);setTimeout(()=>detectDark(t),2500)});
  wc.setWindowOpenHandler(({url:u,disposition:d})=>{useW(t.W);newTab(pid,u,d==='background-tab',t.id);return{action:'deny'}});
  on('page-title-updated',(e,s)=>{if(t.deferred)return;t.title=s;if(t.h)t.h.title=s;saveHistSoon();pushTabs()});
- on('did-navigate',(e,u)=>{if(t.deferred&&u==='about:blank')return;t.url=shownUrl(u);if(/^https?:/i.test(u)){let hh='';try{hh=new URL(u).hostname.replace(/^www\./,'')}catch{}addStat(pid,'pages',1,hh)}t.h=W.incognito?null:addHistory(pid,u);pushTabs()});
+ on('did-navigate',(e,u)=>{if(t.deferred&&u==='about:blank')return;t.url=(t.failUrl&&/[\\/]ui[\\/]error\.html/.test(u))?t.failUrl:shownUrl(u);if(/^https?:/i.test(u)){let hh='';try{hh=new URL(u).hostname.replace(/^www\./,'')}catch{}addStat(pid,'pages',1,hh)}t.h=W.incognito?null:addHistory(pid,u);pushTabs()});
  on('did-navigate-in-page',(e,u,main)=>{t.url=shownUrl(u);if(main)t.h=W.incognito?null:addHistory(pid,u);pushTabs()});
  on('before-input-event',(e,i)=>{if(hotkey(i,wc))e.preventDefault()});
  on('found-in-page',(e,r)=>{if(t.id===active&&win&&!win.webContents.isDestroyed())win.webContents.send('find-result',{n:r.activeMatchOrdinal,total:r.matches})});
@@ -1597,7 +1603,7 @@ const openManager=bg=>openPage('manager',bg);
 H('openManager',()=>{openManager()});
 H('openSettings',()=>{openPage('settings')});
 H('getSettings',()=>{const {backupPwEnc,apiTokenEnc,...c}=cfg;return{...c,hasBackupPw:!!backupPwEnc,engineVer:engineVer(),chromium:process.versions.chrome,electron:process.versions.electron,version:app.getVersion(),dlDefault:app.getPath('downloads')}});
-H('setSettings',(e,p)=>{for(const k of Object.keys(DEF))if(k in p)cfg[k]=p[k];cfg.apiPort=Math.min(65535,Math.max(1024,parseInt(cfg.apiPort)||35777));cfg.cacheMB=Math.max(50,Math.min(2000,parseInt(cfg.cacheMB)||150));saveCfg();applyTheme();layout();pushBm();if('apiOn' in p||'apiPort' in p)apiApply();updateBadges();return true});
+H('setSettings',(e,p)=>{for(const k of Object.keys(DEF))if(k in p)cfg[k]=p[k];cfg.apiPort=Math.min(65535,Math.max(1024,parseInt(cfg.apiPort)||35777));cfg.cacheMB=Math.max(50,Math.min(2000,parseInt(cfg.cacheMB)||150));saveCfg();applyTheme();layout();pushBm();if('apiOn' in p||'apiPort' in p)apiApply();updateBadges();if('autoStart' in p)applyAutoStart();return true});
 H('checkUpdates',()=>manualCheck());
 H('toggleDownloads',()=>togglePanel());
 H('dlList',()=>dlList());
@@ -1854,6 +1860,22 @@ H('permRemove',(e,{id,kind,key})=>{const l=load(),p=l.find(x=>x.id===id);if(!p)r
  if(kind==='notify'&&p.notifyPerms){delete p.notifyPerms[key];notifyDocAll(id)}else if(p.perms)delete p.perms[key];
  save(l);return true});
 H('tabSleep',(e,ids)=>{let n=0;for(const W of windows){if(W.dead)continue;for(const t of W.tabs)if((ids||[]).includes(t.id)){useW(W);if(sleepTab(t))n++}}return n});
+function parseProxy(line){
+ const m=/^(?:(socks5|socks4|http|https):\/\/)?(?:([^:@\/\s]+):([^@\/\s]*)@)?([^:@\/\s]+):(\d{1,5})$/i.exec(String(line).trim());
+ let x=null;
+ if(m)x={type:(m[1]||'socks5').toLowerCase(),host:m[4],port:+m[5],user:m[2]||'',pass:m[3]||''};
+ else{const n=/^([^:\s]+):(\d{1,5}):([^:\s]+):(\S+)$/.exec(String(line).trim());if(n)x={type:'socks5',host:n[1],port:+n[2],user:n[3],pass:n[4]}}
+ if(!x)return null;if(x.type==='https')x.type='http';if(!['socks5','http'].includes(x.type)||!(x.port>0&&x.port<65536))return null;x.port=String(x.port);return x;
+}
+H('bulkProxy',(e,{ids,text,repeat})=>{   // раздать прокси из списка выбранным профилям по порядку
+ const parsed=[];let bad=0;for(const ln of String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){const x=parseProxy(ln);if(x)parsed.push(x);else bad++}
+ if(!parsed.length)return{n:0,bad,error:'Не распознано ни одной строки прокси'};
+ const l=load(),done=[];let i=0;
+ for(const id of ids||[]){const q=l.find(x=>x.id===id);if(!q)continue;let px=parsed[i];if(!px){if(!repeat)break;px=parsed[i%parsed.length]}i++;
+  q.proxy={type:px.type,host:px.host,port:px.port};if(px.user)q.proxy.user=px.user;if(px.pass)q.proxy.pass=enc(px.pass);
+  for(const k of ['vpn','vpnNote','vpnPort','vpnDns','vpnCompat'])delete q[k];done.push(id)}
+ save(l);pushMgr();for(const id of done)reconnectProfile(id).catch(x=>log('bulk proxy: '+x.message));
+ return{n:done.length,bad,left:Math.max(0,parsed.length-done.length)}});
 H('moveTabs',(e,{ids,to})=>{const set=new Set(ids||[]),moving=tabs.filter(t=>set.has(t.id));if(!moving.length)return;const rest=tabs.filter(t=>!set.has(t.id));rest.splice(Math.max(0,Math.min(to,rest.length)),0,...moving);tabs.splice(0,tabs.length,...rest);pushTabs()});
 H('moveTab',(e,{id,to})=>{const i=tabs.findIndex(x=>x.id===id);if(i<0)return;const [t]=tabs.splice(i,1);tabs.splice(Math.max(0,Math.min(to,tabs.length)),0,t);pushTabs()});
 H('detachTab',(e,{id,x,y})=>detachTab(id,x,y));
@@ -1923,14 +1945,32 @@ function createWindow(o={}){
 }
 const gotLock=typeof app.requestSingleInstanceLock!=='function'||app.requestSingleInstanceLock();   // вторая копия программы не запускается: показывается первая
 if(!gotLock)app.quit();
-app.on('second-instance',(e,argv)=>{
- const W=windows.filter(x=>!x.dead).sort((a,b)=>(b.fseq||0)-(a.fseq||0))[0];
- if(W){try{if(W.win.isMinimized())W.win.restore();W.win.show();W.win.focus()}catch{}}
- const u=(argv||[]).find(a=>/^https?:\/\//i.test(a));if(u&&W&&useW(W))openUrl(u);
-});
-app.on('certificate-error',(e,wc,url,error,cert,cb)=>{   // свои локальные серверы с самоподписанным сертификатом: только петля (localhost, 127.0.0.1)
+app.on('second-instance',(e,argv)=>handleArgs(argv));
+const certAllow=new Set();
+app.on('certificate-error',(e,wc,url,error,cert,cb)=>{   // петля (localhost) принимается; остальное только по явному «Продолжить» на странице ошибки
  let h='';try{h=new URL(url).hostname}catch{}
- if(h==='localhost'||h==='127.0.0.1'||h==='[::1]'||h==='::1'){e.preventDefault();cb(true)}else cb(false)});
+ const t=tabByWc(wc);
+ if(h==='localhost'||h==='127.0.0.1'||h==='[::1]'||h==='::1'||(t&&certAllow.has(t.pid+'|'+h))){e.preventDefault();cb(true)}else cb(false)});
+const authCache=new Map();
+app.on('login',async(e,wc,details,info,cb)=>{   // запрос логина и пароля сайта (HTTP-авторизация); для прокси не нужен: подключение идёт через ядро
+ if(!info||info.isProxy)return;e.preventDefault();
+ const t=tabByWc(wc),key=(t?t.pid:'?')+'|'+info.host+'|'+(info.realm||''),c=authCache.get(key);
+ if(c){const age=Date.now()-c.t;if(age>4000&&age<600000){c.t=Date.now();cb(c.u,c.p);return}authCache.delete(key)}   // повторный запрос сразу после входа значит, что пароль не подошёл
+ const r1=await appDialog({title:'Вход на сайт',message:info.host+' просит логин и пароль',detail:info.realm?'Область: '+info.realm:'',buttons:['Далее','Отмена'],defaultId:0,cancelId:1,input:'text'});
+ if(r1.response!==0){cb();return}
+ const r2=await appDialog({title:'Вход на сайт',message:'Пароль для «'+(r1.text||'')+'»',detail:info.host,buttons:['Войти','Отмена'],defaultId:0,cancelId:1,input:'password'});
+ if(r2.response!==0){cb();return}
+ authCache.set(key,{u:r1.text||'',p:r2.text||'',t:Date.now()});cb(r1.text||'',r2.text||'');
+});
+function handleArgs(argv){   // ярлыки панели задач и запуск со ссылкой
+ const W=windows.filter(x=>!x.dead).sort((a,b)=>(b.fseq||0)-(a.fseq||0))[0];if(!W)return;
+ try{if(W.win.isMinimized())W.win.restore();W.win.show();W.win.focus()}catch{}
+ useW(W);const u=(argv||[]).find(a=>/^https?:\/\//i.test(a));
+ if((argv||[]).includes('--incognito'))profileMenu(null,u||null,true);
+ else if((argv||[]).includes('--new-window'))newWindowFlow();
+ else if(u)openUrl(u);
+}
+function applyAutoStart(){try{if(app.isPackaged&&typeof app.setLoginItemSettings==='function')app.setLoginItemSettings({openAtLogin:!!cfg.autoStart})}catch{}}
 app.on('render-process-gone',(e,wc,d)=>{   // вкладка упала: обновляем её сама, не больше трёх раз в минуту
  log('render gone: '+(d&&d.reason));const t=tabByWc(wc);if(!t||!d||d.reason==='clean-exit'||d.reason==='killed')return;
  t.crashes=(t.crashes||[]).filter(x=>Date.now()-x<60000);t.crashes.push(Date.now());
@@ -1945,7 +1985,8 @@ app.whenReady().then(()=>{
  log('start v'+app.getVersion());
  try{app.setAppUserModelId('app.multibrowser')}catch{}
  Menu.setApplicationMenu(null);
- createWindow({first:true});ensureFly();apiApply();setTimeout(()=>showWhatsNew(),3500);
+ createWindow({first:true});ensureFly();apiApply();setTimeout(()=>showWhatsNew(),3500);setTimeout(()=>handleArgs(process.argv),2500);applyAutoStart();
+ try{const mk=(a,ti,d)=>({program:process.execPath,arguments:a,iconPath:process.execPath,iconIndex:0,title:ti,description:d});app.setUserTasks([mk('--new-window','Новое окно','Открыть новое окно'),mk('--incognito','Окно инкогнито','Открыть окно инкогнито')])}catch{}
  setupUpdater();setTimeout(()=>extUpdateAll().catch(()=>{}),360000);setInterval(()=>extUpdateAll().catch(()=>{}),24*3600*1000);setTimeout(()=>autoBackupTick().catch(()=>{}),180000);setInterval(()=>autoBackupTick().catch(()=>{}),6*3600*1000);
  setTimeout(()=>updateAds(false).catch(()=>{}),45000);setInterval(()=>updateAds(false).catch(()=>{}),12*3600*1000);
  nativeTheme.on('updated',()=>{broadcastTheme();for(const W of windows){if(W.dead)continue;try{if(!W.incognito)W.win.setTitleBarOverlay(ovl());W.win.setBackgroundColor(bgColor());for(const t of W.tabs)if(t.kind)t.view.setBackgroundColor(bgColor())}catch{}}

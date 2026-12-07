@@ -3,7 +3,7 @@ function flash(){const o=$('ok');o.textContent='Сохранено';clearTimeout
 async function save(p){await api.setSettings(p);flash()}
 async function init(){const c=await api.getSettings();
  for(const k of ['search','home','theme','siteDark','translateTo','restoreMode','windowStart'])$(k).value=c[k]||'';$('cacheMB').value=c.cacheMB||150;
- for(const k of ['restore','autoUpdate','bmBar','keepHistory','dlToast','adblock','openBg','taskbarBadge','restoreEnhanced','trimCache','ecoBg','noGpu','stats'])$(k).checked=!!c[k];
+ for(const k of ['restore','autoUpdate','bmBar','keepHistory','dlToast','adblock','openBg','taskbarBadge','restoreEnhanced','trimCache','ecoBg','noGpu','stats','autoStart'])$(k).checked=!!c[k];
  const showDd=c=>{$('ddv').textContent=c.downloadDir||('Системная: '+c.dlDefault)};showDd(c);
  $('dd').onclick=async()=>{const f=await api.pickFolder();if(f){c.downloadDir=f;showDd(c);save({downloadDir:f})}};
  $('ddr').onclick=()=>{c.downloadDir='';showDd(c);save({downloadDir:''})};
@@ -15,7 +15,7 @@ async function init(){const c=await api.getSettings();
  $('home').onchange=()=>{$('cr').hidden=$('home').value!=='custom';save({home:$('home').value})};
  $('custom').onchange=()=>save({customHome:$('custom').value.trim()});
  for(const k of ['ecoBg','noGpu','cacheMB'])$(k).addEventListener('change',()=>api.alert('Изменение применится после перезапуска программы.'));
- for(const k of ['restore','autoUpdate','bmBar','keepHistory','dlToast','adblock','openBg','taskbarBadge','restoreEnhanced','trimCache','ecoBg','noGpu','stats'])$(k).onchange=()=>save({[k]:$(k).checked});
+ for(const k of ['restore','autoUpdate','bmBar','keepHistory','dlToast','adblock','openBg','taskbarBadge','restoreEnhanced','trimCache','ecoBg','noGpu','stats','autoStart'])$(k).onchange=()=>save({[k]:$(k).checked});
  const adShow=async()=>{const i=await api.adInfo();$('adv').textContent=(i.engine?'Усиленный режим (фильтры EasyList и uBlock). ':'Базовый режим (список доменов). ')+i.domains+' доменов'+(i.updated?', обновлено '+new Date(i.updated).toLocaleDateString('ru-RU'):'')};adShow();
  $('adu').onclick=async()=>{$('adu').disabled=true;$('adu').textContent='Обновляю…';await api.adUpdate();$('adu').disabled=false;$('adu').textContent='Обновить сейчас';adShow();flash()};
  $('uaVersion').value=c.uaVersion||'';$('uaVersion').onchange=()=>save({uaVersion:$('uaVersion').value.trim()});
