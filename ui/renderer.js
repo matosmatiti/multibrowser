@@ -94,7 +94,7 @@ $('en').oninput=prev;
 function showConn(){const m=$('ecm').value;$('epx').hidden=m!=='proxy';$('evp').hidden=m!=='vpn';$('ecomp').hidden=m!=='vpn'}
 async function editProfile(id){const d=await api.getProfile(id);if(!d)return;eid=id;ecConf=null;
  const base=all.find(p=>p.id===id);eBase=(base&&base.color)||'#8b93a5';eColor=d.color||'';eIcon=d.icon||'';
- $('en').value=d.name;$('efo').value=d.folder||'';$('etg').value=(d.tags||[]).join(', ');$('est').value=d.start||'';$('ecustom').value=eColor||eBase;swatches();emojis();prev();
+ $('en').value=d.name;$('efo').value=d.folder||'';$('etg').value=(d.tags||[]).join(', ');$('est').value=d.start||'';$('esturl').value=d.startUrl||'';$('esturl').hidden=d.start!=='custom';$('ecustom').value=eColor||eBase;swatches();emojis();prev();
  $('ed').value=d.downloadDir||'';$('ed').placeholder='По умолчанию: '+d.effective;
  const c=d.conn||{mode:'none'};$('ecm').value=c.mode;$('ect').value=c.type||'socks5';$('ech').value=c.host||'';$('ecp').value=c.port||'';$('ecu').value=c.user||'';$('ecw').value='';$('ecw').placeholder=c.hasPass?'пароль (пусто = не менять)':'пароль';
  $('ecf').textContent=c.hasVpn?'Текущий конфиг загружен'+(c.vpnNote?' (AmneziaWG→WireGuard)':'')+'. Выбери файл, чтобы заменить.':'Файл не выбран';showConn();
@@ -115,6 +115,8 @@ async function fillFp(d){const o=await api.fpOptions(),f=d.fp||{},a=d.fpEff.auto
  $('fpcv').checked=f.canvas!==false;$('fpau').checked=f.audio!==false;$('fprtc').value=f.webrtc||'';
  const dl=$('tzl');dl.replaceChildren();for(const z of TZS){const x=document.createElement('option');x.value=z;dl.append(x)}
  $('etz').value=d.tz||'';$('geomode').value=d.geoMode||'';$('geolat').value=d.geoLat;$('geolon').value=d.geoLon;$('geoxy').hidden=d.geoMode!=='manual';fillSel($('elang'),LANGS_UI,d.lang||'')}
+$('est').onchange=()=>{$('esturl').hidden=$('est').value!=='custom'};
+$('fpview').onclick=()=>api.openFpCheck(eid);
 $('geomode').onchange=()=>{$('geoxy').hidden=$('geomode').value!=='manual'};
 const PN={media:'камера и микрофон',geolocation:'геолокация',notifications:'уведомления','clipboard-read':'чтение буфера обмена','display-capture':'запись экрана',midi:'MIDI',openExternal:'открытие программ'};
 async function loadPerms(id){const box=$('eperms');box.replaceChildren();const L=await api.permList(id);
@@ -129,7 +131,7 @@ $('ereset').onclick=()=>{$('ed').value=''};
 $('ecancel').onclick=()=>{$('edit').hidden=true};
 $('esm').onclick=()=>api.openScripts();
 $('erp').onclick=async()=>{await api.resetPerms(eid);await api.alert('Запомненные разрешения сайтов сброшены.')};
-$('esave').onclick=async()=>{const r=await api.updateProfile({id:eid,name:$('en').value,downloadDir:$('ed').value,color:eColor,icon:eIcon,folder:$('efo').value,tags:$('etg').value.split(',').map(s=>s.trim()).filter(Boolean),start:$('est').value,
+$('esave').onclick=async()=>{const r=await api.updateProfile({id:eid,name:$('en').value,downloadDir:$('ed').value,color:eColor,icon:eIcon,folder:$('efo').value,tags:$('etg').value.split(',').map(s=>s.trim()).filter(Boolean),start:$('est').value,startUrl:$('esturl').value,
  conn:{mode:$('ecm').value,type:$('ect').value,host:$('ech').value,port:$('ecp').value,user:$('ecu').value,pass:$('ecw').value,confText:ecConf},
  geoMode:$('geomode').value,geoLat:$('geolat').value,geoLon:$('geolon').value,note:$('enote').value,vpnCompat:$('ecompat').checked,seed:parseInt($('fpseed').value)||undefined,tz:$('etz').value.trim(),lang:$('elang').value,
  fp:{cores:$('fpcores').value,mem:$('fpmem').value,sw:($('fpscr').value.split('x')[0]||''),sh:($('fpscr').value.split('x')[1]||''),gpu:$('fpgpu').value,canvas:$('fpcv').checked,audio:$('fpau').checked,webrtc:$('fprtc').value},

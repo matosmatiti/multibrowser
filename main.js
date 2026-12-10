@@ -29,8 +29,8 @@ const homeUrl=()=>cfg.home==='blank'?'about:blank':(cfg.home==='custom'&&/^https
 const searchUrl=()=>ENG[cfg.search]||ENG.google;
 const searchFor=q=>(cfg.search==='custom'&&/%s/.test(cfg.searchCustom||''))?String(cfg.searchCustom).replace('%s',encodeURIComponent(q)):searchUrl()+encodeURIComponent(q);
 const infoUrl=q=>pathToFileURL(path.join(__dirname,'ui','start.html')).href+'?'+new URLSearchParams({name:q.name,color:colorOf(q.id),icon:q.icon||'',conn:connKind(q),s:(cfg.search==='custom'&&/%s/.test(cfg.searchCustom||'')?cfg.searchCustom:searchUrl())}).toString();
-function startUrl(q){const m=q.start||(cfg.home==='info'?'info':'');if(m==='info')return infoUrl(q);if(m==='blank')return 'about:blank';if(q.start==='google')return 'https://www.google.com/';return homeUrl()}
-const shownUrl=u=>/[\\/]ui[\\/]start\.html/.test(u)?'':u;
+function startUrl(q){const m=q.start||(cfg.home==='info'?'info':'');if(m==='info')return infoUrl(q);if(m==='blank')return 'about:blank';if(q.start==='google')return 'https://www.google.com/';if(q.start==='custom'&&/^https?:\/\//i.test(q.startUrl||''))return q.startUrl;return homeUrl()}
+const shownUrl=u=>/[\\/]ui[\\/](start|fpcheck)\.html/.test(u)?'':u;
 const PAGES={keys:{file:'ui/keys.html',pid:'_keys',title:'Горячие клавиши',icon:'⌨'},stats:{file:'ui/stats.html',pid:'_stats',title:'Статистика',icon:'📊'},whatsnew:{file:'ui/whatsnew.html',pid:'_new',title:'Что нового',icon:'✨'},extensions:{file:'ui/extensions.html',pid:'_ext',title:'Расширения',icon:'⧉'},scripts:{file:'ui/scripts.html',pid:'_sc',title:'Скрипты',icon:'⚡'},bookmarks:{file:'ui/bookmarks.html',pid:'_bm',title:'Закладки',icon:'★'},history:{file:'ui/history.html',pid:'_hist',title:'История',icon:'⏱'},manager:{file:'ui/index.html',pid:'_mgr',title:'Профили',icon:'☰'},settings:{file:'ui/settings.html',pid:'_set',title:'Настройки',icon:'⚙'}};
 const running=new Map(),tunnels=new Map();
 const hooked=new Set(),live=new Map(),closedTabs=[],recentClosed=[];
@@ -69,7 +69,7 @@ const meta=id=>{if(!metaMap)rebuildMeta();return metaMap.get(id)||{}};
 const colorOf=id=>meta(id).color||autoColor(id),iconOf=id=>meta(id).icon||'';
 const connKind=q=>q.vpn?'VPN-конфиг'+(q.vpnNote?' (AWG→WG)':''):q.proxy?q.proxy.type.toUpperCase()+' '+q.proxy.host+':'+q.proxy.port:'Без прокси';
 const pushMgr=()=>{saveSoon();for(const W of windows)for(const t of W.tabs)if(t.kind==='manager'&&!t.view.webContents.isDestroyed())t.view.webContents.send('state',[...running.keys()])};
-const view=()=>load().map(p=>({id:p.id,name:p.name,lastCheck:p.lastCheck||null,note:p.note||'',lastUsed:p.lastUsed||0,created:p.created||0,color:colorOf(p.id),icon:p.icon||'',folder:p.folder||'',tags:p.tags||[],start:p.start||'',scripts:enabledIds(p),kind:(p.vpn?'VPN-конфиг'+(p.vpnNote?' (AWG→WG)':''):p.proxy?p.proxy.type.toUpperCase()+' '+p.proxy.host+':'+p.proxy.port:'Без прокси')+(p.tz?' · '+p.tz:'')}));
+const view=()=>load().map(p=>({id:p.id,name:p.name,lastCheck:p.lastCheck||null,note:p.note||'',lastUsed:p.lastUsed||0,created:p.created||0,color:colorOf(p.id),icon:p.icon||'',folder:p.folder||'',tags:p.tags||[],start:p.start||'',startUrl:p.startUrl||'',scripts:enabledIds(p),kind:(p.vpn?'VPN-конфиг'+(p.vpnNote?' (AWG→WG)':''):p.proxy?p.proxy.type.toUpperCase()+' '+p.proxy.host+':'+p.proxy.port:'Без прокси')+(p.tz?' · '+p.tz:'')}));
 
 // ---------- подключения: прокси с логином и VPN-конфиги (WireGuard) через sing-box ----------
 const needsTunnel=p=>!!(p.vpn||(p.proxy&&p.proxy.user));
@@ -1619,7 +1619,7 @@ H('find',(e,d)=>{const w=pageWc();if(w&&d.text)w.findInPage(d.text,{forward:d.fo
 H('stopFind',()=>{const w=pageWc();if(w)w.stopFindInPage('clearSelection')});
 H('pickFolder',async()=>{const r=await openDlg(win,{properties:['openDirectory','createDirectory']});return r.canceled?null:r.filePaths[0]});
 H('getProfile',(e,id)=>{const p=prof(id);if(!p)return null;const x=p.proxy;
- return{id:p.id,name:p.name,downloadDir:p.downloadDir||'',effective:downloadDirFor(p),autoclick:p.autoclick||{on:false,rules:''},scripts:enabledIds(p),fp:p.fp||{},fpEff:fpResolve(p),seed:p.seed||1,tz:p.tz||'',lang:p.lang||'',vpnCompat:!!p.vpnCompat,note:p.note||'',geoMode:p.geoMode||'',geoLat:p.geoLat==null?'':p.geoLat,geoLon:p.geoLon==null?'':p.geoLon,color:p.color||'',icon:p.icon||'',folder:p.folder||'',tags:p.tags||[],start:p.start||'',notify:p.notify!==false,
+ return{id:p.id,name:p.name,downloadDir:p.downloadDir||'',effective:downloadDirFor(p),autoclick:p.autoclick||{on:false,rules:''},scripts:enabledIds(p),fp:p.fp||{},fpEff:fpResolve(p),seed:p.seed||1,tz:p.tz||'',lang:p.lang||'',vpnCompat:!!p.vpnCompat,note:p.note||'',geoMode:p.geoMode||'',geoLat:p.geoLat==null?'':p.geoLat,geoLon:p.geoLon==null?'':p.geoLon,color:p.color||'',icon:p.icon||'',folder:p.folder||'',tags:p.tags||[],start:p.start||'',startUrl:p.startUrl||'',notify:p.notify!==false,
   conn:{mode:p.vpn?'vpn':x?'proxy':'none',type:x?x.type:'socks5',host:x?x.host:'',port:x?x.port:'',user:(x&&x.user)||'',hasPass:!!(x&&x.pass),hasVpn:!!p.vpn,vpnNote:!!p.vpnNote}}});
 H('updateProfile',(e,d)=>{const l=load(),p=l.find(x=>x.id===d.id);if(!p)return{error:'Профиль не найден'};const before=JSON.stringify([p.vpn||null,p.proxy||null,p.vpnCompat||null]),fpBefore=JSON.stringify([p.fp||null,p.seed||null,p.tz||null,p.lang||null,p.geoMode||null,p.geoLat==null?null:p.geoLat,p.geoLon==null?null:p.geoLon]);
  if(d.name&&d.name.trim())p.name=d.name.trim();if(d.downloadDir)p.downloadDir=d.downloadDir;else delete p.downloadDir;
@@ -1643,7 +1643,8 @@ H('updateProfile',(e,d)=>{const l=load(),p=l.find(x=>x.id===d.id);if(!p)return{e
  if(typeof d.icon==='string'&&d.icon.length<60000&&(d.icon===''||/^emoji:/.test(d.icon)||/^img:data:image\/(png|jpeg|webp);base64,/.test(d.icon)))p.icon=d.icon;
  if(typeof d.folder==='string')p.folder=d.folder.trim().slice(0,60);
  if(Array.isArray(d.tags))p.tags=[...new Set(d.tags.map(x=>String(x).trim().slice(0,30)).filter(Boolean))].slice(0,20);
- if(typeof d.start==='string')p.start=['','google','blank','info'].includes(d.start)?d.start:'';
+ if(typeof d.start==='string')p.start=['','google','blank','info','custom'].includes(d.start)?d.start:'';
+ if(typeof d.startUrl==='string'){const su=d.startUrl.trim();if(!su)delete p.startUrl;else if(/^https?:\/\//i.test(su))p.startUrl=su.slice(0,500)}
  let note='';const c=d.conn;
  if(c){
   if(c.mode==='none'){delete p.proxy;delete p.vpn;delete p.vpnNote}
@@ -1876,6 +1877,7 @@ H('bulkProxy',(e,{ids,text,repeat})=>{   // раздать прокси из с�
   for(const k of ['vpn','vpnNote','vpnPort','vpnDns','vpnCompat'])delete q[k];done.push(id)}
  save(l);pushMgr();for(const id of done)reconnectProfile(id).catch(x=>log('bulk proxy: '+x.message));
  return{n:done.length,bad,left:Math.max(0,parsed.length-done.length)}});
+H('openFpCheck',async(e,pid)=>{if(!prof(pid))return false;await newTab(pid,pathToFileURL(path.join(__dirname,'ui','fpcheck.html')).href);return true});
 H('moveTabs',(e,{ids,to})=>{const set=new Set(ids||[]),moving=tabs.filter(t=>set.has(t.id));if(!moving.length)return;const rest=tabs.filter(t=>!set.has(t.id));rest.splice(Math.max(0,Math.min(to,rest.length)),0,...moving);tabs.splice(0,tabs.length,...rest);pushTabs()});
 H('moveTab',(e,{id,to})=>{const i=tabs.findIndex(x=>x.id===id);if(i<0)return;const [t]=tabs.splice(i,1);tabs.splice(Math.max(0,Math.min(to,tabs.length)),0,t);pushTabs()});
 H('detachTab',(e,{id,x,y})=>detachTab(id,x,y));
