@@ -15,7 +15,7 @@ process.on('uncaughtException',e=>{try{log('uncaught: '+(e&&e.stack||e))}catch{}
 process.on('unhandledRejection',e=>{try{log('unhandled rejection: '+(e&&e.stack||e))}catch{}});
 try{let sd='force';try{sd=JSON.parse(fs.readFileSync(SETF(),'utf8')).siteDark||'force'}catch{}if(sd==='force')app.commandLine.appendSwitch('enable-features','WebContentsForceDark')}catch{}   // сайты по умолчанию в тёмной теме
 try{app.commandLine.appendSwitch('disable-features','CalculateNativeWinOcclusion,IntensiveWakeUpThrottling');if(!EARLY.ecoBg)['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'].forEach(x=>app.commandLine.appendSwitch(x))}catch{}   // страницы не уходят в экономный режим
-const DEF={search:'google',home:'google',customHome:'',theme:'dark',siteDark:'force',adblock:true,restore:true,autoUpdate:true,downloadDir:'',bmBar:false,keepHistory:true,dlToast:true,translateTo:'ru',openBg:true,uaVersion:'',apiOn:false,apiPort:35777,autoBackup:false,autoBackupDir:'',autoBackupDays:7,taskbarBadge:true,restoreMode:'lazy',restoreEnhanced:true,windowStart:'last',stats:true,trimCache:true,cacheMB:150,noGpu:false,ecoBg:false,searchCustom:'',autoStart:false,ver:2};
+const DEF={search:'google',home:'google',customHome:'',theme:'dark',siteDark:'force',adblock:true,restore:true,autoUpdate:true,downloadDir:'',bmBar:false,keepHistory:true,dlToast:true,translateTo:'ru',openBg:true,uaVersion:'',apiOn:false,apiPort:35777,autoBackup:false,autoBackupDir:'',autoBackupDays:7,taskbarBadge:true,restoreMode:'lazy',restoreEnhanced:true,windowStart:'last',stats:true,trimCache:true,cacheMB:150,noGpu:false,ecoBg:false,searchCustom:'',autoStart:false,autoGeo:true,ver:2};
 const ENG={google:'https://www.google.com/search?q=',duckduckgo:'https://duckduckgo.com/?q=',bing:'https://www.bing.com/search?q='};
 let cfg={...DEF},manual=false;
 const loadCfg=()=>{try{cfg={...DEF,...JSON.parse(fs.readFileSync(SETF(),'utf8'))}}catch{cfg={...DEF}}
@@ -187,16 +187,30 @@ const CHR=(process.versions&&process.versions.chrome)||'130.0.0.0',CMAJ=CHR.spli
 const uaMajor=()=>{const v=parseInt(cfg.uaVersion);return v>=100&&v<=300?v:+CMAJ};
 const uaStr=()=>'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/'+uaMajor()+'.0.0.0 Safari/537.36';
 const pageBg=()=>(cfg.siteDark==='force'&&themeNow()==='dark')?'#12151c':'#ffffff';
-function applyGeo(wc,p){   // обычный user-agent и client hints Chrome (без «Electron»), часовой пояс и язык профиля
+const connSig=q=>require('crypto').createHash('sha1').update(JSON.stringify([q.vpn||null,q.proxy||null,q.vpnPort||null])).digest('hex').slice(0,10);
+const autoCheck=q=>{const c=q.lastCheck;return(cfg.autoGeo!==false&&c&&!c.error&&c.sig===connSig(q))?c:null};   // результат проверки подключения, пока подключение не менялось
+function applyGeo(wc,p){   // обычный user-agent и client hints Chrome (без «Electron»), часовой пояс, язык и геолокация профиля
  try{wc.debugger.attach('1.3')}catch{}
- const send=(m,pr)=>{try{return wc.debugger.sendCommand(m,pr).catch(()=>{})}catch{}};
+ const pr=[],send=(m,x)=>{try{const r=wc.debugger.sendCommand(m,x).catch(()=>{});pr.push(r);return r}catch{}};
  const M=uaMajor(),FV=M===+CMAJ?CHR:M+'.0.0.0',meta={brands:[{brand:'Chromium',version:String(M)},{brand:'Google Chrome',version:String(M)},{brand:'Not_A Brand',version:'24'}],fullVersionList:[{brand:'Chromium',version:FV},{brand:'Google Chrome',version:FV},{brand:'Not_A Brand',version:'24.0.0.0'}],platform:'Windows',platformVersion:'10.0.0',architecture:'x86',model:'',mobile:false,bitness:'64',wow64:false};
- send('Emulation.setUserAgentOverride',{userAgent:uaStr(),platform:'Win32',...(p.lang?{acceptLanguage:langsOf(p.lang)}:{}),userAgentMetadata:meta});
- if(p.tz)send('Emulation.setTimezoneOverride',{timezoneId:p.tz});
- if(p.lang)send('Emulation.setLocaleOverride',{locale:p.lang});
+ const ac=autoCheck(p),tz=p.tz||(ac&&ac.tz)||'',lang=p.lang||(ac&&ac.lang)||'';
+ send('Emulation.setUserAgentOverride',{userAgent:uaStr(),platform:'Win32',...(lang?{acceptLanguage:langsOf(lang)}:{}),userAgentMetadata:meta});
+ if(tz)send('Emulation.setTimezoneOverride',{timezoneId:tz});
+ if(lang)send('Emulation.setLocaleOverride',{locale:lang});
  const gc=geoCoords(p);if(gc)send('Emulation.setGeolocationOverride',gc);
  send('Page.enable');send('Page.addScriptToEvaluateOnNewDocument',{source:'if(!window.chrome)window.chrome={runtime:{}};'});
-
+ return Promise.race([Promise.all(pr),new Promise(r=>setTimeout(r,2500))]);
+}
+const geoPending=new Map();
+async function ensureGeo(p,W){   // первый запуск профиля с прокси или VPN: узнаём страну по IP до загрузки страниц, чтобы часовой пояс и язык не выдали настоящие
+ if(cfg.autoGeo===false||!(p.proxy||p.vpn))return prof(p.id)||p;
+ const c=p.lastCheck,sig=connSig(p);
+ if(c&&c.sig===sig&&Date.now()-c.t<(c.error?5*60000:12*3600000))return p;
+ let pr=geoPending.get(p.id);
+ if(!pr){pr=checkConn(p.id).catch(()=>null);geoPending.set(p.id,pr);pr.then(()=>geoPending.delete(p.id))}
+ if(W)setBusy(W,'Определяю страну по IP…');
+ try{await Promise.race([pr,new Promise(r=>setTimeout(r,8000))])}finally{if(W)setBusy(W,'')}
+ return prof(p.id)||p;
 }
 const barRow=()=>!!cfg.bmBar||(cfg.favScripts||[]).length>0;
 const topH=()=>(mode==='side'?42:82)+(barRow()?30:0);
@@ -277,7 +291,9 @@ async function newTab(pid,url,bg,afterId,defer){
  const mkReady=()=>{if(!t.ready&&useW(t.W)){t.ready=true;layout();pushTabs();if(t.id===active)focusSoon()}};   // страница показывается, когда готова: без белой вспышки
  once('dom-ready',()=>setTimeout(mkReady,60));setTimeout(mkReady,3500);
  on('did-start-loading',()=>{t.loading=true;pushTabs()});on('did-stop-loading',()=>{t.loading=false;mkReady();pushTabs()});
- applyGeo(wc,p);notifyDoc(t);fpDoc(t);touchProfile(p.id);
+ {let pf=p;if(defer&&bg)ensureGeo(p).catch(()=>{});else pf=await ensureGeo(p,W);useW(W);
+  await Promise.race([Promise.all([applyGeo(wc,pf),notifyDoc(t),fpDoc(t)]),new Promise(r=>setTimeout(r,2500))]);useW(W)}   // страница не начнёт загружаться, пока не применены подмены
+ touchProfile(p.id);
  on('dom-ready',()=>{runScripts(wc,pid,'dom-ready');setTimeout(()=>detectDark(t),250)});on('did-finish-load',()=>{runScripts(wc,pid,'load');setTimeout(()=>detectDark(t),400);setTimeout(()=>detectDark(t),2500)});
  wc.setWindowOpenHandler(({url:u,disposition:d})=>{useW(t.W);newTab(pid,u,d==='background-tab',t.id);return{action:'deny'}});
  on('page-title-updated',(e,s)=>{if(t.deferred)return;t.title=s;if(t.h)t.h.title=s;saveHistSoon();pushTabs()});
@@ -638,7 +654,7 @@ async function checkConnRaw(id){
 }
 
 async function checkConn(id){const r=await checkConnRaw(id);
- try{const l=load(),q=l.find(x=>x.id===id);if(q){q.lastCheck=r&&!r.error?{ip:r.ip,country:r.country,city:r.city||'',ms:r.ms,lat:Number.isFinite(+r.lat)?+(+r.lat).toFixed(3):undefined,lon:Number.isFinite(+r.lon)?+(+r.lon).toFixed(3):undefined,t:Date.now()}:{error:String((r&&r.error)||'нет ответа').slice(0,200),t:Date.now()};save(l);pushMgr();regeoProfile(id)}}catch{}
+ try{const l=load(),q=l.find(x=>x.id===id);if(q){q.lastCheck=r&&!r.error?{ip:r.ip,country:r.country,city:r.city||'',ms:r.ms,tz:r.tz||'',lang:r.lang||'',sig:connSig(q),lat:Number.isFinite(+r.lat)?+(+r.lat).toFixed(3):undefined,lon:Number.isFinite(+r.lon)?+(+r.lon).toFixed(3):undefined,t:Date.now()}:{error:String((r&&r.error)||'нет ответа').slice(0,200),sig:connSig(q),t:Date.now()};save(l);pushMgr();regeoProfile(id)}}catch{}
  return r}
 
 // ---------- всплывающее окно загрузки и анимация «полёта» ----------
@@ -1515,14 +1531,14 @@ const FP_GPUS=[
  ['Google Inc. (Intel)','ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)','Intel UHD Graphics 630'],
  ['Google Inc. (Intel)','ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)','Intel Iris Xe Graphics'],
  ['Google Inc. (AMD)','ANGLE (AMD, AMD Radeon RX 580 Series Direct3D11 vs_5_0 ps_5_0, D3D11)','AMD Radeon RX 580']];
-function geoCoords(p){   // где «находится» профиль: по IP последней проверки (со стабильным небольшим сдвигом), вручную или не подменяем
+function geoCoords(p0){const p={...p0,lastCheck:autoCheck(p0)||(p0.geoMode?p0.lastCheck:null)};   // где «находится» профиль: по IP последней проверки (со стабильным небольшим сдвигом), вручную или не подменяем
  const m=p.geoMode||'';if(m==='off')return null;
  if(m==='manual'){const la=+p.geoLat,lo=+p.geoLon;return Number.isFinite(la)&&Number.isFinite(lo)&&(p.geoLat!==''&&p.geoLat!=null)?{latitude:la,longitude:lo,accuracy:30}:null}
  const c=p.lastCheck;if(!c||!Number.isFinite(c.lat)||!Number.isFinite(c.lon))return null;
  const r=rng((p.seed||1)^0x51ed270b);
  return{latitude:+(c.lat+(r()-.5)*0.04).toFixed(5),longitude:+(c.lon+(r()-.5)*0.04).toFixed(5),accuracy:1000+Math.round(r()*2500)};
 }
-function regeoProfile(id){const q=prof(id);if(!q)return;for(const W of windows){if(W.dead)continue;for(const t of W.tabs){if(t.kind||t.pid!==id||t.view.webContents.isDestroyed())continue;const gc=geoCoords(q);if(gc){try{t.view.webContents.debugger.sendCommand('Emulation.setGeolocationOverride',gc).catch(()=>{})}catch{}}}}}
+function regeoProfile(id){const q=prof(id);if(!q)return;for(const W of windows){if(W.dead)continue;for(const t of W.tabs){if(t.kind||t.pid!==id||t.view.webContents.isDestroyed())continue;try{applyGeo(t.view.webContents,q)}catch{}}}}
 function rng(seed){let a=(seed>>>0)||1;return()=>{a=(a+0x6D2B79F5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296}}
 function fpResolve(p){
  const r=rng((p.seed||1)^0x9e3779b9),pick=l=>l[Math.floor(r()*l.length)],f=p.fp||{};
@@ -1559,10 +1575,11 @@ function fpShim(F){return `(()=>{try{
   AudioBuffer.prototype.getChannelData=mk(function getChannelData(){const d=og.apply(this,arguments);try{if(!done.has(d)){done.add(d);for(let i=0;i<d.length;i+=100)d[i]+=((noise(i)%1000)-500)*1e-10}}catch(e){}return d},'getChannelData')}
 }catch(e){}})();`}
 function fpDoc(t){const q=prof(t.pid);if(!q)return;return setDocScript(t,'fp',fpShim(fpResolve(q)))}
-function reapplyFp(pid){   // после смены отпечатка, часового пояса или языка: новые значения для уже открытых вкладок
- const q=prof(pid);if(!q)return;
+async function reapplyFp(pid){   // после смены отпечатка, часового пояса или языка: новые значения для уже открытых вкладок
+ const q=prof(pid);if(!q)return;const ps=[];
  for(const W of windows){if(W.dead)continue;for(const t of W.tabs){if(t.kind||t.pid!==pid||t.view.webContents.isDestroyed())continue;
-  const wc=t.view.webContents;applyGeo(wc,q);try{wc.setWebRTCIPHandlingPolicy(rtcPolicy(q))}catch{}fpDoc(t)}}
+  const wc=t.view.webContents;ps.push(applyGeo(wc,q));try{wc.setWebRTCIPHandlingPolicy(rtcPolicy(q))}catch{}ps.push(fpDoc(t))}}
+ await Promise.race([Promise.all(ps),new Promise(r=>setTimeout(r,2500))]);
  reloadProfileTabs(pid);
 }
 
