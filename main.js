@@ -1573,6 +1573,11 @@ function fpShim(F){return `(()=>{try{
  }
  if(C.au&&window.AudioBuffer){const og=AudioBuffer.prototype.getChannelData,done=new WeakSet();
   AudioBuffer.prototype.getChannelData=mk(function getChannelData(){const d=og.apply(this,arguments);try{if(!done.has(d)){done.add(d);for(let i=0;i<d.length;i+=100)d[i]+=((noise(i)%1000)-500)*1e-10}}catch(e){}return d},'getChannelData')}
+ try{   // состояние батареи и качество сети выдают реальный компьютер: показываем спокойные стабильные значения
+  const rr=i=>{let x=(i^C.seed)>>>0;x=Math.imul(x^(x>>>16),2246822507);x=Math.imul(x^(x>>>13),3266489909);return((x^(x>>>16))>>>0)/4294967296};
+  if(navigator.getBattery)Navigator.prototype.getBattery=mk(function getBattery(){const b=Object.create(EventTarget.prototype);Object.assign(b,{charging:true,chargingTime:0,dischargingTime:Infinity,level:1,onchargingchange:null,onchargingtimechange:null,ondischargingtimechange:null,onlevelchange:null});return Promise.resolve(b)},'getBattery');
+  if(navigator.connection){const rtt=[50,75,100][Math.floor(rr(11)*3)],dl=[5.4,9.6,10][Math.floor(rr(12)*3)],pr=Object.getPrototypeOf(navigator.connection),def=(k,v)=>{try{Object.defineProperty(pr,k,{get:mk(()=>v,'get '+k),configurable:true,enumerable:true})}catch(e){}};def('rtt',rtt);def('downlink',dl);def('effectiveType','4g');def('saveData',false)}
+ }catch(e){}
 }catch(e){}})();`}
 function fpDoc(t){const q=prof(t.pid);if(!q)return;return setDocScript(t,'fp',fpShim(fpResolve(q)))}
 async function reapplyFp(pid){   // после смены отпечатка, часового пояса или языка: новые значения для уже открытых вкладок
