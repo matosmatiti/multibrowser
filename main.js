@@ -201,13 +201,17 @@ function applyGeo(wc,p){   // обычный user-agent и client hints Chrome (
  send('Page.enable');send('Page.addScriptToEvaluateOnNewDocument',{source:'if(!window.chrome)window.chrome={runtime:{}};'});
  return Promise.race([Promise.all(pr),new Promise(r=>setTimeout(r,2500))]);
 }
-const geoPending=new Map();
+const geoPending=new Map();let geoActive=0;const geoQ=[];
+const geoSlot=()=>new Promise(res=>{const go=()=>{geoActive++;res(()=>{geoActive--;const n=geoQ.shift();if(n)n()})};if(geoActive<3)go();else geoQ.push(go)});
+function geoShared(p){let pr=geoPending.get(p.id);if(!pr){pr=(async()=>{const rel=await geoSlot();try{return await checkConn(p.id)}finally{rel()}})().catch(()=>null);geoPending.set(p.id,pr);pr.then(()=>geoPending.delete(p.id))}return pr}
 async function ensureGeo(p,W){   // первый запуск профиля с прокси или VPN: узнаём страну по IP до загрузки страниц, чтобы часовой пояс и язык не выдали настоящие
  if(cfg.autoGeo===false||!(p.proxy||p.vpn))return prof(p.id)||p;
  const c=p.lastCheck,sig=connSig(p);
- if(c&&c.sig===sig&&Date.now()-c.t<(c.error?5*60000:12*3600000))return p;
- let pr=geoPending.get(p.id);
- if(!pr){pr=checkConn(p.id).catch(()=>null);geoPending.set(p.id,pr);pr.then(()=>geoPending.delete(p.id))}
+ if(c&&c.sig===sig){
+  if(c.error){if(Date.now()-c.t<5*60000)return p}                                      // недавний сбой: не повторяем сразу
+  else{if(Date.now()-c.t>=12*3600000)geoShared(p);return p}                            // есть годные данные: работаем сразу, обновляем в фоне
+ }
+ const pr=geoShared(p);
  if(W)setBusy(W,'Определяю страну по IP…');
  try{await Promise.race([pr,new Promise(r=>setTimeout(r,8000))])}finally{if(W)setBusy(W,'')}
  return prof(p.id)||p;
@@ -291,8 +295,10 @@ async function newTab(pid,url,bg,afterId,defer){
  const mkReady=()=>{if(!t.ready&&useW(t.W)){t.ready=true;layout();pushTabs();if(t.id===active)focusSoon()}};   // страница показывается, когда готова: без белой вспышки
  once('dom-ready',()=>setTimeout(mkReady,60));setTimeout(mkReady,3500);
  on('did-start-loading',()=>{t.loading=true;pushTabs()});on('did-stop-loading',()=>{t.loading=false;mkReady();pushTabs()});
- {let pf=p;if(defer&&bg)ensureGeo(p).catch(()=>{});else pf=await ensureGeo(p,W);useW(W);
-  await Promise.race([Promise.all([applyGeo(wc,pf),notifyDoc(t),fpDoc(t)]),new Promise(r=>setTimeout(r,2500))]);useW(W)}   // страница не начнёт загружаться, пока не применены подмены
+ {let pf=p;if(defer&&bg)ensureGeo(p).catch(()=>{});else pf=await ensureGeo(p,W);
+  if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null;   // окно или вкладку закрыли, пока ждали
+  await Promise.race([Promise.all([applyGeo(wc,pf),notifyDoc(t),fpDoc(t)]),new Promise(r=>setTimeout(r,2500))]);
+  if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null}   // страница не начнёт загружаться, пока не применены подмены
  touchProfile(p.id);
  on('dom-ready',()=>{runScripts(wc,pid,'dom-ready');setTimeout(()=>detectDark(t),250)});on('did-finish-load',()=>{runScripts(wc,pid,'load');setTimeout(()=>detectDark(t),400);setTimeout(()=>detectDark(t),2500)});
  wc.setWindowOpenHandler(({url:u,disposition:d})=>{useW(t.W);newTab(pid,u,d==='background-tab',t.id);return{action:'deny'}});
@@ -371,6 +377,7 @@ async function restoreSession(){
   const wins=s&&Array.isArray(s.windows)&&s.windows.length?s.windows:(s&&Array.isArray(s.tabs)?[{mode:s.mode,active:s.active,tabs:s.tabs}]:[]);
   log('restore: '+wins.map(w=>w.tabs.length).join('+')+' tabs in '+wins.length+' windows, '+((s&&s.enhanced)||[]).length+' enhanced'+(cfg.restore?'':' (disabled)'));
   const ids=new Set(load().map(p=>p.id)),first=windows[0];
+  try{const need=new Set();for(const w of wins)(w.tabs||[]).forEach((x,i)=>{if(!x.kind&&ids.has(x.pid)&&(i===w.active||x.pinned||cfg.restoreMode==='all'))need.add(x.pid)});for(const pid of need){const q=prof(pid);if(q)ensureGeo(q).catch(()=>{})}}catch{}
   for(let wi=0;wi<wins.length;wi++){const w=wins[wi],W=wi===0?first:createWindow({bounds:w.bounds,max:w.max});if(wi===0)applyWinState(first,w);await fillWindow(W,w,ids)}
   if(!wins.length)applyWinState(first,null);
   useW(first);
