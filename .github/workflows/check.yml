@@ -1,0 +1,55 @@
+name: проверка
+# Не влияет на сборку и выпуск: только проверяет и пишет отчёт.
+on:
+  push:
+    branches: [main, master]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+concurrency:
+  group: check
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  unit:
+    name: Тесты на эмуляторе
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Тесты
+        run: node tests/run-unit.js
+  windows:
+    name: Настоящее приложение на Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Зависимости
+        run: npm install --ignore-scripts
+      - name: Загрузка Electron
+        run: if [ -f node_modules/electron/install.js ]; then node node_modules/electron/install.js; fi
+      - name: Самопроверка приложения
+        run: |
+          mkdir -p smoke-out smoke-data
+          export MB_SMOKE_SCRIPT="$(cygpath -w "$PWD/tests/smoke/smoke.js")"
+          export MB_SMOKE_DIR="$(cygpath -w "$PWD/smoke-data")"
+          export MB_SMOKE_OUT="$(cygpath -w "$PWD/smoke-out")"
+          npx electron . 2>&1 | tee smoke-out/console.log
+          exit ${PIPESTATUS[0]}
+      - name: Итог
+        if: always()
+        run: |
+          if [ -f smoke-out/summary.md ]; then cat smoke-out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else { echo "## Отчёт не создан: приложение не запустилось"; echo '```'; tail -n 40 smoke-out/console.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Отчёт и снимки экрана
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: smoke-report, path: smoke-out}

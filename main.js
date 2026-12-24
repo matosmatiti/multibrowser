@@ -7,6 +7,7 @@ const {pathToFileURL}=require('url');
 const RES=app.isPackaged?process.resourcesPath:path.join(__dirname,'resources');
 const DATA=()=>app.getPath('userData'), FILE=()=>path.join(DATA(),'profiles.json');
 const SETF=()=>path.join(app.getPath('userData'),'settings.json');
+if(process.env.MB_SMOKE_DIR&&!app.isPackaged)app.setPath('userData',process.env.MB_SMOKE_DIR);   // самопроверка не трогает настоящие данные
 let EARLY={};try{EARLY=JSON.parse(fs.readFileSync(SETF(),'utf8'))}catch{}
 try{app.commandLine.appendSwitch('disk-cache-size',String(Math.max(50,Math.min(2000,+EARLY.cacheMB||150))*1048576));app.commandLine.appendSwitch('media-cache-size',String(50*1048576))}catch{}   // кэш каждого профиля не растёт без предела
 try{if(EARLY.noGpu)app.disableHardwareAcceleration()}catch{}
@@ -187,7 +188,7 @@ const CHR=(process.versions&&process.versions.chrome)||'130.0.0.0',CMAJ=CHR.spli
 const uaMajor=()=>{const v=parseInt(cfg.uaVersion);return v>=100&&v<=300?v:+CMAJ};
 const uaStr=()=>'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/'+uaMajor()+'.0.0.0 Safari/537.36';
 const pageBg=()=>(cfg.siteDark==='force'&&themeNow()==='dark')?'#12151c':'#ffffff';
-const connSig=q=>require('crypto').createHash('sha1').update(JSON.stringify([q.vpn||null,q.proxy||null,q.vpnPort||null])).digest('hex').slice(0,10);
+const connSig=q=>require('crypto').createHash('sha1').update(JSON.stringify([q.vpn||null,q.proxy||null])).digest('hex').slice(0,10);
 const autoCheck=q=>{const c=q.lastCheck;return(cfg.autoGeo!==false&&c&&!c.error&&c.sig===connSig(q))?c:null};   // результат проверки подключения, пока подключение не менялось
 function applyGeo(wc,p){   // обычный user-agent и client hints Chrome (без «Electron»), часовой пояс, язык и геолокация профиля
  try{wc.debugger.attach('1.3')}catch{}
@@ -198,7 +199,7 @@ function applyGeo(wc,p){   // обычный user-agent и client hints Chrome (
  if(tz)send('Emulation.setTimezoneOverride',{timezoneId:tz});
  if(lang)send('Emulation.setLocaleOverride',{locale:lang});
  const gc=geoCoords(p);if(gc)send('Emulation.setGeolocationOverride',gc);
- send('Page.enable');send('Page.addScriptToEvaluateOnNewDocument',{source:'if(!window.chrome)window.chrome={runtime:{}};'});
+ send('Page.enable');if(!wc.__mbChrome){wc.__mbChrome=true;send('Page.addScriptToEvaluateOnNewDocument',{source:'if(!window.chrome)window.chrome={runtime:{}};'})}
  return Promise.race([Promise.all(pr),new Promise(r=>setTimeout(r,2500))]);
 }
 const geoPending=new Map();let geoActive=0;const geoQ=[];
@@ -319,7 +320,16 @@ function closeTab(id){
 const norm=s=>{s=s.trim();if(!s)return homeUrl();if(/^[a-z]+:\/\//i.test(s))return s;return /^[^\s]+\.[^\s]{2,}$/.test(s)||/^localhost(:\d+)?/.test(s)?'https://'+s:searchFor(s)};
 
 // ---------- усиленный режим: движок fingerprint-chromium отдельным окном ----------
+const launching=new Set();
+async function lookupVia(id,rules){   // страна выхода по уже поднятому подключению (для усиленного режима, без второго туннеля с тем же ключом)
+ try{const s=session.fromPartition('geo-'+id);await s.setProxy({proxyRules:rules});const g=await geoLookup(s);if(!g.info)return;
+  const j=g.info,l=load(),q=l.find(x=>x.id===id);if(!q)return;
+  q.lastCheck={ip:j.ip,country:j.country,city:j.city||'',ms:0,tz:j.tz||'',lang:LANG[j.country]||'en-US',sig:connSig(q),lat:Number.isFinite(+j.lat)?+(+j.lat).toFixed(3):undefined,lon:Number.isFinite(+j.lon)?+(+j.lon).toFixed(3):undefined,t:Date.now()};save(l);pushMgr();
+ }catch(e){log('geo: '+e.message)}
+}
 async function launch(id,opt){
+ if(launching.has(id))return;launching.add(id);try{return await launchNow(id,opt)}finally{launching.delete(id)}}
+async function launchNow(id,opt){
  opt=opt||{};const p=prof(id);if(!p||running.has(id))return;touchProfile(id);
  const chrome=findFile(path.join(RES,'engine'),'chrome.exe');if(!chrome)throw new Error('Движок не найден (resources/engine)');
  const job={};let proxy=null;
@@ -329,7 +339,9 @@ async function launch(id,opt){
  const args=[`--user-data-dir=${path.join(DATA(),'profiles',id)}`,`--fingerprint=${p.seed}`,'--no-first-run','--no-default-browser-check','--restore-last-session'];
  const F=fpResolve(p);args.push('--fingerprint-platform=windows','--fingerprint-hardware-concurrency='+F.cores,'--fingerprint-gpu-vendor='+F.gpuV,'--fingerprint-gpu-renderer='+F.gpuR);
  if(proxy)args.push(`--proxy-server=${proxy}`,'--force-webrtc-ip-handling-policy='+rtcPolicy(p));else if((p.fp||{}).webrtc)args.push('--force-webrtc-ip-handling-policy='+rtcPolicy(p));
- if(p.tz)args.push('--timezone='+p.tz);if(p.lang)args.push('--lang='+p.lang,'--accept-lang='+langsOf(p.lang));
+ if(cfg.autoGeo!==false&&proxy&&!autoCheck(p))await Promise.race([lookupVia(id,proxy),new Promise(r=>setTimeout(r,8000))]);
+ const ac=autoCheck(prof(id)||p),etz=p.tz||(ac&&ac.tz)||'',elang=p.lang||(ac&&ac.lang)||'';   // часовой пояс и язык по IP выхода, если не заданы вручную
+ if(etz)args.push('--timezone='+etz);if(elang)args.push('--lang='+elang,'--accept-lang='+langsOf(elang));
  if(opt.debugPort){args.push('--remote-debugging-port='+opt.debugPort,'--remote-debugging-address=127.0.0.1');job.debugPort=opt.debugPort}
  if(opt.url&&/^https?:\/\//i.test(opt.url))args.push(opt.url);
  job.chrome=spawn(chrome,args);running.set(id,job);pushMgr();
@@ -2024,3 +2036,6 @@ app.whenReady().then(()=>{
   try{if(panel)panel.setBackgroundColor(bgColor());if(menuV)menuV.setBackgroundColor(bgColor())}catch{}});
 });
 app.on('before-quit',()=>{apiStop();writeRunState(true);saveStatsNow();saveHistNow();for(const j of running.values()){kill(j.chrome);cleanup(j)}for(const t of tunnels.values())cleanup(t)});
+
+// ---------- самопроверка: только при запуске из исходников (GitHub Actions), в установленной программе не работает ----------
+if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,windows:()=>windows}));

@@ -5,7 +5,8 @@
  "main": "main.js",
  "scripts": {
   "start": "electron .",
-  "dist": "electron-builder --win nsis --publish never"
+  "dist": "electron-builder --win nsis --publish never",
+  "test": "node tests/run-unit.js"
  },
  "devDependencies": {
   "electron": "44.7.0",

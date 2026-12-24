@@ -1,0 +1,36 @@
+const H=require('./harness.js');const path=require('path'),fs=require('fs');
+const main=path.resolve(require('path').resolve(__dirname,'../../main.js'));
+const shells=()=>H.wins.filter(w=>w.o&&w.o.titleBarStyle==='hidden'&&!w._d);
+const out=(...a)=>{console.log(...a);if(a.some(v=>v===false))H.errors.push('проверка не прошла: '+a[0])};
+setTimeout(()=>{console.log('TIMEOUT');process.exit(2)},70000);
+const resp=(code,body)=>({ok:code===200,status:code,json:async()=>body,headers:{get:()=>'application/json'}});
+let ipCalls=0;const calgary=u=>{ipCalls++;return /ipwho/.test(u)?resp(200,{ip:'134.82.71.157',country_code:'CA',city:'Calgary',latitude:51.05,longitude:-114.07,timezone:{id:'America/Edmonton'},connection:{isp:'Proton AG'}}):resp(429,{})};
+(async()=>{try{
+ const call=async(ch,...a)=>{const f=H.ipc.get(ch);if(!f){H.errors.push('нет '+ch);return}try{return await f({sender:shells()[0].webContents},...a)}catch(e){H.errors.push('IPC '+ch+': '+(e.stack||e))}};
+ require(main);await H.wait(300);
+ await call('add',{name:'Прокси',mode:'proxy',type:'socks5',host:'1.2.3.4',port:'1080'});await call('add',{name:'Без прокси',mode:'none'});
+ const ps=(await call('list')).profiles,px=ps.find(p=>p.name==='Прокси'),direct=ps.find(p=>p.name==='Без прокси');
+ H.fetchHandler=async u=>calgary(u);H.cdpDelay=80;H.order=[];H.cdp=[];
+ await call('newTab',px.id);await H.wait(250);
+ const ord=H.order,firstLoad=ord.findIndex(x=>/^load:https?:/.test(x)),before=ord.slice(0,firstLoad);
+ const need=['cdp:Emulation.setUserAgentOverride','cdp:Emulation.setTimezoneOverride','cdp:Emulation.setLocaleOverride','cdp:Emulation.setGeolocationOverride','cdp:Page.addScriptToEvaluateOnNewDocument'];
+ out('all emulation and page scripts sent before the first page load (slow CDP):',need.every(n=>before.includes(n)));
+ const sc=(H.cdp||[]).filter(c=>c[0]==='Page.addScriptToEvaluateOnNewDocument').map(c=>String(c[1].source));
+ out('shims registered (fingerprint, notifications, chrome):',sc.some(x=>x.includes('__mbFP')),sc.some(x=>x.includes('__mbN')),sc.some(x=>x.includes('window.chrome')));
+ const f=n=>(H.cdp||[]).filter(c=>c[0]===n).pop()[1];
+ out('timezone/locale/Accept-Language from IP:',f('Emulation.setTimezoneOverride').timezoneId,f('Emulation.setLocaleOverride').locale,f('Emulation.setUserAgentOverride').acceptLanguage);
+ const g=f('Emulation.setGeolocationOverride');out('geolocation near Calgary:',Math.abs(g.latitude-51.05)<0.03&&Math.abs(g.longitude+114.07)<0.03,'| lookups:',ipCalls);
+ await call('newTab',px.id);await H.wait(150);out('second tab does not repeat the lookup:',ipCalls===1);
+ H.cdp=[];await call('newTab',direct.id);await H.wait(150);out('profile without proxy: no lookup, own timezone kept:',ipCalls===1&&!(H.cdp||[]).some(c=>c[0]==='Emulation.setTimezoneOverride'));
+ await call('updateProfile',{id:px.id,tz:'Europe/Paris',lang:'fr-FR'});await H.wait(300);H.cdp=[];await call('newTab',px.id);await H.wait(150);
+ out('manual values win:',f('Emulation.setTimezoneOverride').timezoneId,f('Emulation.setLocaleOverride').locale);
+ await call('updateProfile',{id:px.id,tz:'',lang:''});await H.wait(300);
+ const c1=ipCalls;await call('updateProfile',{id:px.id,conn:{mode:'proxy',type:'socks5',host:'9.9.9.9',port:'1080'}});await H.wait(300);H.cdp=[];await call('newTab',px.id);await H.wait(200);out('changed connection -> new lookup:',ipCalls>c1);
+ await call('updateProfile',{id:px.id,conn:{mode:'proxy',type:'socks5',host:'8.8.8.8',port:'1080'}});await H.wait(300);
+ H.fetchHandler=async()=>{ipCalls++;throw new Error('net::ERR_FAILED')};const c3=ipCalls;await call('newTab',px.id);await H.wait(300);const c4=ipCalls;await call('newTab',px.id);await H.wait(200);
+ out('failed lookup is not retried at once:',ipCalls===c4&&c4>c3);
+ await call('setSettings',{autoGeo:false});H.fetchHandler=async u=>calgary(u);const c5=ipCalls;H.cdp=[];await call('newTab',px.id);await H.wait(150);
+ out('switch off -> no lookup / no auto timezone:',ipCalls===c5&&!(H.cdp||[]).some(c=>c[0]==='Emulation.setTimezoneOverride'));
+}catch(e){H.errors.push('test: '+(e&&e.stack||e))}
+ out(H.errors.length?'ERRORS:\n'+H.errors.join('\n'):'NO ERRORS');process.exit(H.errors.length?1:0);
+})();
