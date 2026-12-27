@@ -15,6 +15,7 @@ let ipCalls=0;const calgary=u=>{ipCalls++;return /ipwho/.test(u)?resp(200,{ip:'1
  const ord=H.order,firstLoad=ord.findIndex(x=>/^load:https?:/.test(x)),before=ord.slice(0,firstLoad);
  const need=['cdp:Emulation.setUserAgentOverride','cdp:Emulation.setTimezoneOverride','cdp:Emulation.setLocaleOverride','cdp:Emulation.setGeolocationOverride','cdp:Page.addScriptToEvaluateOnNewDocument'];
  out('all emulation and page scripts sent before the first page load (slow CDP):',need.every(n=>before.includes(n)));
+ out('a blank document exists before any spoofing command (real Chromium needs it):',ord.indexOf('load:about:blank')>=0&&ord.indexOf('load:about:blank')<ord.findIndex(x=>x.startsWith('cdp:')));
  const sc=(H.cdp||[]).filter(c=>c[0]==='Page.addScriptToEvaluateOnNewDocument').map(c=>String(c[1].source));
  out('shims registered (fingerprint, notifications, chrome):',sc.some(x=>x.includes('__mbFP')),sc.some(x=>x.includes('__mbN')),sc.some(x=>x.includes('window.chrome')));
  const f=n=>(H.cdp||[]).filter(c=>c[0]===n).pop()[1];

@@ -37,9 +37,8 @@ function rtc(){return new Promise(res=>{const host=new Set(),pub=new Set();let p
  const rt=await rtc();
  if(!rt)add('WebRTC','недоступно','','');
  else{const leak=ip&&rt.pub.length&&!rt.pub.includes(ip.ip);add('WebRTC','публичные: '+(rt.pub.join(', ')||'нет')+' · локальные: '+(rt.host.join(', ')||'скрыты'),leak?'bad':'ok',leak?'Публичный адрес из WebRTC отличается от IP выхода: утечка. Выбери в настройках профиля WebRTC «только через прокси».':(rt.pub.length?'Совпадает с IP выхода':'Публичный адрес не раскрывается'))}
- const tb=$('tb');for(const r of rows){const tr=el('tr');tr.append(el('td',r.label),(()=>{const t=el('td',r.value);if(r.note){t.append(el('div',r.note,'m'))}return t})(),el('td',r.st==='ok'?'✓':r.st==='warn'?'⚠':r.st==='bad'?'✕':'•','st '+r.st));tb.append(tr)}
- // колонка статуса идёт первой в виде значка: переставим
- for(const tr of tb.children){tr.insertBefore(tr.lastChild,tr.firstChild)}
+ const tb=$('tb');for(const r of rows){const tr=el('tr'),v=el('td',r.value,'v');if(r.note)v.append(el('div',r.note,'m'));
+  tr.append(el('td',r.st==='ok'?'✓':r.st==='warn'?'⚠':r.st==='bad'?'✕':'•','st '+r.st),el('td',r.label,'lb'),v);tb.append(tr)}
  $('sum').textContent=bads?'Есть проблемы: '+bads+(warns?', предупреждений: '+warns:'')+'.':warns?'Предупреждений: '+warns+'. Загляни в строки с ⚠.':'Всё согласовано: явных расхождений не видно.';
 })();
 $('geo').onclick=()=>{$('geor').textContent='Запрашиваю…';navigator.geolocation.getCurrentPosition(p=>{$('geor').textContent='Сайты получат: '+p.coords.latitude.toFixed(4)+', '+p.coords.longitude.toFixed(4)+' (точность '+Math.round(p.coords.accuracy)+' м)'},e=>{$('geor').textContent='Не получено: '+e.message},{timeout:8000})};

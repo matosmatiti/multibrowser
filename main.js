@@ -183,7 +183,7 @@ function fadeTo(v,ms){
  const id=setInterval(()=>{i++;if(w.isDestroyed()){clearInterval(id);fading=false;return}
   w.setOpacity(from+(v-from)*Math.min(i/n,1));if(i>=n){clearInterval(id);fading=false}},16);
 }
-const langsOf=l=>l?`${l},${l.split('-')[0]};q=0.9`:'';
+const langsOf=l=>l?(l.includes('-')?`${l},${l.split('-')[0]}`:l):'';
 const CHR=(process.versions&&process.versions.chrome)||'130.0.0.0',CMAJ=CHR.split('.')[0];
 const uaMajor=()=>{const v=parseInt(cfg.uaVersion);return v>=100&&v<=300?v:+CMAJ};
 const uaStr=()=>'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/'+uaMajor()+'.0.0.0 Safari/537.36';
@@ -235,7 +235,7 @@ function applyDark(t,url){const w=darkWanted(url);if(w===null)return;t.__darkOn=
 function toggleSiteDark(t){const u=t.view.webContents.getURL();let o='';try{o=new URL(u).origin}catch{return}const want=darkWanted(u);cfg.darkSites=cfg.darkSites||{};cfg.darkSites[o]=want?'off':'on';saveCfg();applyDark(t,u)}
 function layout(){
  if(!win||win.isDestroyed())return;
- for(const t of tabs){if(t.deferred&&t.id===active){const u=t.deferred;t.deferred=null;try{t.view.webContents.loadURL(u)}catch{}}}   // вкладка, восстановленная лениво, загружается при первом показе
+ for(const t of tabs){if(t.deferred&&t.id===active){const u=t.deferred;t.deferred=null;if(t.primed){try{t.view.webContents.loadURL(u)}catch{}}else loadSpoofed(t,u)}}   // вкладка, восстановленная лениво, загружается при первом показе
  const b=win.getContentBounds(),W=b.width,H=b.height,x=mode==='side'?240:0,y=topH();
  for(const t of tabs){if(t.__w!==win){t.__w=win;t.__bk=null;t.__vis=null}}
  for(const t of tabs){if(t.id===active&&t.ready!==false){
@@ -276,8 +276,9 @@ async function newTab(pid,url,bg,afterId,defer){
  const ai=afterId?tabs.findIndex(x=>x.id===(W.anchor&&W.anchor.op===afterId?W.anchor.last:afterId)):-1;
  if(ai>=0){tabs.splice(ai+1,0,t);W.anchor={op:afterId,last:t.id}}else tabs.push(t);
  const wc=v.webContents;
- v.setBackgroundColor(pageBg());try{wc.setBackgroundThrottling(!!cfg.ecoBg)}catch{}
- const on=(ev,fn)=>wc.on(ev,(...a)=>{if(useW(t.W))fn(...a)}),once=(ev,fn)=>wc.once(ev,(...a)=>{if(useW(t.W))fn(...a)});
+ v.setBackgroundColor(pageBg());
+ if(!(defer&&bg)){await primeTab(wc);if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null;t.primed=true;t.clearHist=true}try{wc.setBackgroundThrottling(!!cfg.ecoBg)}catch{}
+ const on=(ev,fn)=>wc.on(ev,(...a)=>{if(!t.priming&&useW(t.W))fn(...a)}),once=(ev,fn)=>wc.once(ev,(...a)=>{if(!t.priming&&useW(t.W))fn(...a)});
  on('did-start-navigation',(e,u,inPlace,main)=>{if(main&&!inPlace){t.blocked=0;t.translated=false;if(t.badge){t.badge=0;updateBadges()}userDocStart(t,u);adCosmetics(t,u);applyDark(t,u);try{const o=new URL(u).origin;if(o!==t.__org){t.__org=o;t.favId='';t.favData=''}}catch{}}});
  on('context-menu',(e,pr)=>ctxMenu(t,pr));
  on('console-message',(...a)=>{const ev=a[0]||{},msg=typeof a[2]==='string'?a[2]:ev.message;if(typeof msg!=='string'||msg.charCodeAt(0)!==1)return;const kind=msg.slice(1,4),data=msg.slice(4);
@@ -298,20 +299,20 @@ async function newTab(pid,url,bg,afterId,defer){
  on('did-start-loading',()=>{t.loading=true;pushTabs()});on('did-stop-loading',()=>{t.loading=false;mkReady();pushTabs()});
  {let pf=p;if(defer&&bg)ensureGeo(p).catch(()=>{});else pf=await ensureGeo(p,W);
   if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null;   // окно или вкладку закрыли, пока ждали
-  await Promise.race([Promise.all([applyGeo(wc,pf),notifyDoc(t),fpDoc(t)]),new Promise(r=>setTimeout(r,2500))]);
+  if(!(defer&&bg))await applyAll(t,pf);
   if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null}   // страница не начнёт загружаться, пока не применены подмены
  touchProfile(p.id);
  on('dom-ready',()=>{runScripts(wc,pid,'dom-ready');setTimeout(()=>detectDark(t),250)});on('did-finish-load',()=>{runScripts(wc,pid,'load');setTimeout(()=>detectDark(t),400);setTimeout(()=>detectDark(t),2500)});
  wc.setWindowOpenHandler(({url:u,disposition:d})=>{useW(t.W);newTab(pid,u,d==='background-tab',t.id);return{action:'deny'}});
- on('page-title-updated',(e,s)=>{if(t.deferred)return;t.title=s;if(t.h)t.h.title=s;saveHistSoon();pushTabs()});
- on('did-navigate',(e,u)=>{if(t.deferred&&u==='about:blank')return;t.url=(t.failUrl&&/[\\/]ui[\\/]error\.html/.test(u))?t.failUrl:shownUrl(u);if(/^https?:/i.test(u)){let hh='';try{hh=new URL(u).hostname.replace(/^www\./,'')}catch{}addStat(pid,'pages',1,hh)}t.h=W.incognito?null:addHistory(pid,u);pushTabs()});
+ on('page-title-updated',(e,s)=>{if(t.deferred||(t.clearHist&&s==='about:blank'))return;t.title=s;if(t.h)t.h.title=s;saveHistSoon();pushTabs()});
+ on('did-navigate',(e,u)=>{if((t.deferred||t.clearHist)&&u==='about:blank')return;if(t.clearHist&&u!=='about:blank'){t.clearHist=false;try{wc.navigationHistory.clear()}catch{try{wc.clearHistory()}catch{}}}t.url=(t.failUrl&&/[\\/]ui[\\/]error\.html/.test(u))?t.failUrl:shownUrl(u);if(/^https?:/i.test(u)){let hh='';try{hh=new URL(u).hostname.replace(/^www\./,'')}catch{}addStat(pid,'pages',1,hh)}t.h=W.incognito?null:addHistory(pid,u);pushTabs()});
  on('did-navigate-in-page',(e,u,main)=>{t.url=shownUrl(u);if(main)t.h=W.incognito?null:addHistory(pid,u);pushTabs()});
  on('before-input-event',(e,i)=>{if(hotkey(i,wc))e.preventDefault()});
  on('found-in-page',(e,r)=>{if(t.id===active&&win&&!win.webContents.isDestroyed())win.webContents.send('find-result',{n:r.activeMatchOrdinal,total:r.matches})});
  win.contentView.addChildView(v);if(!bg||(active===null&&!defer))setActive(t.id);if(defer&&bg&&active!==t.id)t.deferred=t.url;else wc.loadURL(t.url);layout();pushTabs();return t;
 }
 function closeTab(id){
- const i=tabs.findIndex(x=>x.id===id);if(i<0)return;const t=tabs[i];closedTabs.push({type:'tab',pid:t.pid,kind:t.kind||'',url:t.kind?'':(t.deferred||(t.view.webContents.isDestroyed()?t.url:(t.view.webContents.getURL()||t.url)))});if(closedTabs.length>20)closedTabs.shift();tabs.splice(i,1);
+ const i=tabs.findIndex(x=>x.id===id);if(i<0)return;const t=tabs[i];closedTabs.push({type:'tab',pid:t.pid,kind:t.kind||'',url:t.kind?'':(t.deferred||(t.priming||t.view.webContents.isDestroyed()?t.url:(t.view.webContents.getURL()||t.url)))});if(closedTabs.length>20)closedTabs.shift();tabs.splice(i,1);
  win.contentView.removeChildView(t.view);t.view.webContents.close();if(t.vpn)dropTunnel(t.pid);
  if(active===id)setActive(tabs.length?tabs[Math.max(0,i-1)].id:null);layout();pushTabs();
  if(!tabs.length&&windows.filter(x=>!x.dead).length>1)win.close();
@@ -770,6 +771,20 @@ function runScripts(wc,pid,stage){
   run(userCode(sc,params))}
 }
 // скрипты «в самом начале загрузки» (до скриптов сайта) и служебные вставки: через протокол отладки
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+// Chromium принимает подмены (процессор, часовой пояс, скрипты) только когда во вкладке уже есть документ.
+// Команды, отправленные в совсем новую вкладку, выполняются после первой загрузки: первый сайт видел настоящий компьютер.
+async function primeTab(wc){
+ try{await Promise.race([Promise.resolve(wc.loadURL('about:blank')).catch(()=>{}),pause(3000)]);
+  for(let i=0;i<50&&!wc.isDestroyed()&&wc.isLoading&&wc.isLoading();i++)await pause(20);await pause(10)}catch{}
+}
+const applyAll=(t,q)=>Promise.race([Promise.all([applyGeo(t.view.webContents,q),notifyDoc(t),fpDoc(t)]),pause(2500)]);
+async function loadSpoofed(t,u){   // первая загрузка вкладки, восстановленной лениво
+ const wc=t.view.webContents;t.priming=true;
+ try{await primeTab(wc);const q=prof(t.pid);if(q&&!wc.isDestroyed())await applyAll(t,q)}finally{t.priming=false}
+ if(wc.isDestroyed())return;const now=wc.getURL?wc.getURL():'';
+ if(!now||now==='about:blank'){t.primed=true;t.clearHist=true;wc.loadURL(u)}
+}
 async function setDocScript(t,key,source){
  const wc=t.view.webContents;if(wc.isDestroyed())return;t.ds=t.ds||{};t.dsq=t.dsq||{};const my=(t.dsq[key]=(t.dsq[key]||0)+1);
  try{
@@ -2038,4 +2053,4 @@ app.whenReady().then(()=>{
 app.on('before-quit',()=>{apiStop();writeRunState(true);saveStatsNow();saveHistNow();for(const j of running.values()){kill(j.chrome);cleanup(j)}for(const t of tunnels.values())cleanup(t)});
 
 // ---------- самопроверка: только при запуске из исходников (GitHub Actions), в установленной программе не работает ----------
-if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,windows:()=>windows}));
+if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,activate:id=>{setActive(id);layout();pushTabs()},windows:()=>windows}));

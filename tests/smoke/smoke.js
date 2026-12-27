@@ -24,8 +24,12 @@ module.exports=async api=>{
   if((level==='error'||level===3)&&/^file:/.test(url))uiErrors.push(path.basename(url.split('?')[0])+': '+msg)});
  webContents.getAllWebContents().forEach(watch);app.on('web-contents-created',(e,wc)=>watch(wc));
  // страница, которая запоминает, что она увидела самым первым своим скриптом
- const page="<!doctype html><html><head><meta charset=\"utf-8\"><title>smoke</title><script>window.__early=(()=>{let gpu='';try{const g=document.createElement('canvas').getContext('webgl'),x=g&&g.getExtension('WEBGL_debug_renderer_info');gpu=x?g.getParameter(x.UNMASKED_RENDERER_WEBGL):''}catch(e){}return{cores:navigator.hardwareConcurrency,mem:navigator.deviceMemory,tz:Intl.DateTimeFormat().resolvedOptions().timeZone,lang:navigator.language,sw:screen.width,ow:outerWidth,ua:navigator.userAgent,gpu}})()</script></head><body><h1>MultiBrowser smoke</h1></body></html>";
- const serve=(q,s)=>{s.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});s.end(page)};
+ const page="<!doctype html><html><head><meta charset=\"utf-8\"><title>smoke</title><script>window.__early=(()=>{let gpu='';try{const g=document.createElement('canvas').getContext('webgl'),x=g&&g.getExtension('WEBGL_debug_renderer_info');gpu=x?g.getParameter(x.UNMASKED_RENDERER_WEBGL):''}catch(e){}return{cores:navigator.hardwareConcurrency,mem:navigator.deviceMemory,tz:Intl.DateTimeFormat().resolvedOptions().timeZone,lang:navigator.language,langs:navigator.languages.join(),sw:screen.width,ow:outerWidth,ua:navigator.userAgent,gpu}})()</script></head><body><h1>MultiBrowser smoke</h1></body></html>";
+ // измерение (пока без оценки): что видят фоновый поток и кадр с другого сайта
+ const seenBy="({cores:navigator.hardwareConcurrency,lang:navigator.language,tz:Intl.DateTimeFormat().resolvedOptions().timeZone})";
+ const deep="<!doctype html><meta charset=\"utf-8\"><body><script>window.__deep=new Promise(res=>{const out={};let n=2;const one=()=>{if(--n===0)res(out)};try{const w=new Worker(URL.createObjectURL(new Blob(['postMessage("+seenBy+")'],{type:'text/javascript'})));w.onmessage=e=>{out.worker=e.data;one()};w.onerror=one}catch(e){one()}addEventListener('message',e=>{if(e.data&&e.data.frame){out.frame=e.data.frame;one()}});const f=document.createElement('iframe');f.src='http://other.test/frame';document.body.appendChild(f);setTimeout(()=>res(out),5000)})</script>";
+ const frame="<!doctype html><script>parent.postMessage({frame:"+seenBy+"},'*')</script>";
+ const serve=(q,s)=>{s.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});s.end(/\/deep/.test(q.url)?deep:/\/frame/.test(q.url)?frame:page)};
  const proxy=http.createServer((q,s)=>{seen.push(q.url);if(/\/drop/.test(q.url)){q.socket.destroy();return}serve(q,s)});
  proxy.on('connect',(q,sock)=>{sock.on('error',()=>{});sock.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')});
  const local=http.createServer(serve);
@@ -42,19 +46,35 @@ module.exports=async api=>{
   const made=api.addProfile({name:'Самопроверка',mode:'proxy',type:'http',host:'127.0.0.1',port:String(proxyPort)});
   const list=api.load(),prof=list.find(x=>x.id===made.id);
   Object.assign(prof,{fp:{cores:6,mem:4,sw:1366,sh:768,gpu:3},tz:'America/Edmonton',lang:'en-CA',seed:4242});api.save(list);
-  api.useW(W1);const t=await api.newTab(made.id,'http://smoke.test/index.html');const wc=t.view.webContents;
+  api.useW(W1);const t0=Date.now();const t=await api.newTab(made.id,'http://smoke.test/index.html');const wc=t.view.webContents;
+  notes.push('Первая вкладка подготовлена за '+(Date.now()-t0)+' мс.');
   await loaded(wc);const e1=await early(wc);
   check('запросы идут через прокси профиля',seen.some(u=>/smoke\.test\/index/.test(u)),seen[0]||'прокси не получил ни одного запроса');
   check('процессор подменён до первого скрипта страницы',e1&&e1.cores===6,e1&&e1.cores);
   check('часовой пояс подменён',e1&&e1.tz==='America/Edmonton',e1&&e1.tz);
   check('язык подменён',e1&&e1.lang==='en-CA',e1&&e1.lang);
+  check('список языков как у обычного Chrome',e1&&e1.langs==='en-CA,en',e1&&e1.langs);
   check('экран не меньше заданного',e1&&e1.sw>=1366,e1&&(e1.sw+' (окно '+e1.ow+')'));
   check('User-Agent без признаков Electron',e1&&/Chrome\//.test(e1.ua)&&!/Electron|multibrowser/i.test(e1.ua),e1&&e1.ua);
   if(e1&&e1.gpu)check('видеокарта подменена',/UHD Graphics 630/.test(e1.gpu),e1.gpu);else notes.push('WebGL на машине GitHub недоступен: подмена видеокарты не проверялась.');
   await shot(W1.win.webContents,'1-window');await shot(wc,'2-page');
+  check('пустая служебная страница не осталась в истории «назад»',!(wc.navigationHistory?wc.navigationHistory.canGoBack():wc.canGoBack()));
+  const same=e=>e&&e.cores===6&&e.tz==='America/Edmonton'&&e.lang==='en-CA',brief=e=>e?e.cores+', '+e.tz+', '+e.lang:'нет данных';
+  // ссылка, открытая сайтом в новой вкладке
+  const n0=W1.tabs.length;await wc.executeJavaScript("window.open('http://smoke.test/popup','_blank');0",true).catch(()=>{});
+  for(let i=0;i<80&&W1.tabs.length===n0;i++)await sleep(100);
+  const pt=W1.tabs.find(x=>x!==t&&x.pid===made.id);
+  if(pt){await sleep(1500);await loaded(pt.view.webContents);const ep=await early(pt.view.webContents);check('подмены в новой вкладке, открытой ссылкой',same(ep),brief(ep))}else check('подмены в новой вкладке, открытой ссылкой',false,'вкладка не открылась');
+  // вкладка, восстановленная «лениво» (так открываются вкладки после перезапуска)
+  api.useW(W1);const lz=await api.newTab(made.id,'http://smoke.test/lazy',true,undefined,true);
+  const notYet=!seen.some(u=>/smoke\.test\/lazy/.test(u));api.useW(W1);api.activate(lz.id);await sleep(1500);await loaded(lz.view.webContents);
+  const el1=await early(lz.view.webContents);check('ленивая вкладка не грузится заранее',notYet);check('подмены в ленивой вкладке при первом открытии',same(el1),brief(el1));
   await wc.loadURL('http://127.0.0.1:'+localPort+'/').catch(()=>{});await loaded(wc);const e2=await early(wc);
   check('память подменена (защищённая страница)',e2&&e2.mem===4,e2&&e2.mem);
   check('подмены держатся после перехода',e2&&e2.cores===6&&e2.tz==='America/Edmonton',e2&&(e2.cores+', '+e2.tz));
+  await wc.loadURL('http://smoke.test/deep').catch(()=>{});await loaded(wc);const dp=await wc.executeJavaScript('window.__deep').catch(()=>null);
+  const show=v=>v?v.cores+' ядер, '+v.lang+', '+v.tz:'не ответил';
+  notes.push('\n**Измерение (ещё не подменяется, это следующий шаг плана):**\n- фоновый поток (Web Worker) видит: '+show(dp&&dp.worker)+'\n- кадр с другого сайта видит: '+show(dp&&dp.frame)+'\n- настроено у профиля: 6 ядер, en-CA, America/Edmonton');
   await wc.loadURL('http://smoke.test/drop').catch(()=>{});await sleep(3000);
   check('вместо пустого окна показана страница ошибки',/error\.html/.test(wc.getURL()),wc.getURL().split('?')[0]);
   await shot(wc,'3-error');
