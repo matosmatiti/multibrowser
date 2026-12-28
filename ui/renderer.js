@@ -50,7 +50,10 @@ function draw(){drawSide();const sig=folder+'|'+[...tagSel].join(',')+'|'+$('q')
    const nm=el('div',null,'nm2');nm.append(el('b',p.name),el('div',on?'● Запущен':'○ Остановлен',on?'on2':'m'));top.append(cb,icon(p,true),nm);
    const ch=el('div');chips(ch,p);const ck=el('div',checkText(p),'m');ck.title=checkTitle(p);c.append(top,ch,el('div',p.kind,'m'),ck);if(p.note){const nn=el('div',p.note.length>110?p.note.slice(0,110)+'…':p.note,'m');nn.title=p.note;c.append(nn)}c.append(actions(p,on));g.append(c)}C.append(g)}
  if(full.length>limit){const more=el('button','Показать ещё ('+(full.length-limit)+')');more.style.margin='12px 16px';more.onclick=()=>{limit+=150;draw()};C.append(more)}}
-async function refresh(){const d=await api.list();all=d.profiles;run=d.running;const ids=new Set(all.map(p=>p.id));for(const i of [...sel])if(!ids.has(i))sel.delete(i);if(!all.length)$('form').hidden=false;draw()}
+async function refresh(){const d=await api.list();all=d.profiles;run=d.running;const ids=new Set(all.map(p=>p.id));for(const i of [...sel])if(!ids.has(i))sel.delete(i);if(!all.length)$('form').hidden=false;draw();drawSets()}
+// ---- наборы вкладок
+async function drawSets(){const L=await api.setsList(),box=$('sets');$('setsh').hidden=!L.length;box.replaceChildren();
+ for(const x of L){const row=el('div',null,'f'),b=el('button',null,'fb'),d=el('button','✕','small');b.append(el('span','▶ '+x.name),el('span',String(x.n),'cnt'));b.title='Открыть набор в новом окне';b.onclick=()=>api.setOpen(x.id);d.title='Удалить набор';d.onclick=async()=>{await api.setDelete(x.id);drawSets()};row.append(b,d);box.append(row)}}
 // ---- поиск, вид, папки
 $('q').oninput=draw;
 $('sort').value=sortBy;$('sort').onchange=()=>{sortBy=$('sort').value;localStorage.setItem('mbSort',sortBy);draw()};
@@ -64,6 +67,7 @@ $('btr').onclick=async()=>{const t=$('bt').value.trim();if(!t)return;await api.p
 $('bo').onclick=()=>api.openProfiles({ids:[...sel]});$('bow').onclick=()=>api.openProfiles({ids:[...sel],newWindow:true});
 $('bd').onclick=async()=>{if(await api.confirm('Удалить выбранные профили ('+sel.size+')?')){for(const id of [...sel])await api.remove(id);sel.clear();refresh()}};
 $('bx').onclick=()=>{sel.clear();draw()};
+$('bset').onclick=async()=>{await api.setFromProfiles([...sel]);drawSets()};
 $('bpx').onclick=()=>{$('bpxbox').hidden=!$('bpxbox').hidden;$('bpxm').textContent=''};
 $('bpxx').onclick=()=>{$('bpxbox').hidden=true};
 $('bpxgo').onclick=async()=>{const r=await api.bulkProxy({ids:[...sel],text:$('bpxt').value,repeat:$('bpxr').checked});

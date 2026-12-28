@@ -200,6 +200,8 @@ function applyGeo(wc,p){   // обычный user-agent и client hints Chrome (
  if(lang)send('Emulation.setLocaleOverride',{locale:lang});
  const gc=geoCoords(p);if(gc)send('Emulation.setGeolocationOverride',gc);
  send('Page.enable');if(!wc.__mbChrome){wc.__mbChrome=true;send('Page.addScriptToEvaluateOnNewDocument',{source:'if(!window.chrome)window.chrome={runtime:{}};'})}
+ send('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:true});   // потоки и чужие кадры: подмены передаются им при подключении; придерживать нельзя, кадр с другого сайта тогда не запускается
+ if(!wc.__mbKids&&typeof wc.debugger.on==='function'){wc.__mbKids=true;wc.debugger.on('message',(e,m,x)=>{if(m==='Target.attachedToTarget')childTarget(wc,p.id,x)})}
  return Promise.race([Promise.all(pr),new Promise(r=>setTimeout(r,2500))]);
 }
 const geoPending=new Map();let geoActive=0;const geoQ=[];
@@ -546,10 +548,39 @@ function profileMenu(anchor,url,incog,enhanced){
  if(!url&&!incog&&!enhanced)items.push({type:'sep'},{label:'Усиленный режим (отдельное окно)…',fn:()=>profileMenu(anchor,null,false,true)});
  showMenu(items,anchor,{search:l.length>7,placeholder:'Найти профиль (имя, папка)…'});
 }
+const SETS_F=()=>path.join(DATA(),'sets.json');
+const loadSets=()=>{try{const a=JSON.parse(fs.readFileSync(SETS_F(),'utf8'));return Array.isArray(a)?a.filter(x=>x&&x.name&&Array.isArray(x.tabs)):[]}catch{return[]}};
+const saveSets=a=>{fs.writeFileSync(SETS_F(),JSON.stringify(a));pushMgr()};
+const windowSetTabs=W=>W.tabs.filter(t=>!t.kind).map(t=>({pid:t.pid,title:t.title||'',url:t.deferred||(t.priming?t.url:(t.view.webContents.getURL()||t.url))})).filter(x=>/^https?:/i.test(x.url||''));
+function storeSet(name,tabs){
+ name=String(name||'').trim().slice(0,60);if(!name||!tabs.length)return false;
+ const a=loadSets().filter(x=>x.name!==name);a.push({id:crypto.randomUUID(),name,tabs:tabs.slice(0,60),t:Date.now()});saveSets(a);return true;
+}
+async function askSet(tabs){
+ if(!tabs.length){await appDialog({title:'Набор вкладок',message:'Нечего сохранять',detail:'В окне нет вкладок с сайтами.',buttons:['Понятно']});return false}
+ const r=await appDialog({title:'Набор вкладок',message:'Как назвать набор?',detail:'Вкладок в наборе: '+tabs.length+'. Набор с тем же названием будет заменён.',buttons:['Сохранить','Отмена'],defaultId:0,cancelId:1,input:'text'});
+ return r.response===0&&storeSet(r.text,tabs);
+}
+async function openSet(id){   // набор открывается в новом окне; сразу грузится первая вкладка, остальные при переключении
+ const set=loadSets().find(x=>x.id===id);if(!set)return false;
+ const ids=new Set(load().map(q=>q.id)),list=set.tabs.filter(x=>ids.has(x.pid));if(!list.length)return false;
+ const W=createWindow({});
+ for(let i=0;i<list.length;i++){if(!useW(W))break;const x=list[i];
+  try{const t=await newTab(x.pid,x.url||undefined,i>0,undefined,i>0);if(t&&i>0&&x.title)t.title=x.title}catch(e){log('set tab: '+e.message)}}
+ if(useW(W))pushTabs();return true;
+}
+function setsMenu(anchor){
+ const a=loadSets(),items=a.map(x=>({label:'Открыть «'+x.name+'»',hint:x.tabs.length+' вкл.',fn:()=>openSet(x.id)}));
+ if(items.length)items.push({type:'sep'});
+ items.push({label:'Сохранить вкладки этого окна как набор…',fn:()=>{const W=curW;askSet(windowSetTabs(W))}});
+ if(a.length)items.push({label:'Удалить набор…',fn:()=>showMenu(a.map(x=>({label:'Удалить «'+x.name+'»',fn:()=>saveSets(loadSets().filter(y=>y.id!==x.id))})),anchor)});
+ showMenu(items,anchor);
+}
 function mainMenu(anchor){
  const t=cur();
  showMenu([
   {label:'Новая вкладка',hint:'Ctrl+T',fn:()=>{if(t&&!t.kind)newTab(t.pid,undefined,false,t.id);else profileMenu()}},
+  {label:'Наборы вкладок…',fn:()=>setsMenu(anchor)},
   {label:'Статистика и ресурсы',fn:()=>openPage('stats')},
   {label:'Горячие клавиши',hint:'F1',fn:()=>openPage('keys')},
   {label:'Вернуть закрытую вкладку или окно',hint:'Ctrl+Shift+T',fn:()=>reopenTab()},
@@ -723,6 +754,45 @@ function urlMatch(pat,url){
 }
 const AC=(id,name,desc,rules)=>({id,name,desc,type:'autoclick',builtin:true,params:[{key:'rules',label:'Правила: сайт | текст кнопки или CSS-селектор | задержка, мс | last (только последняя кнопка)',type:'text',def:rules}]});
 const BUILTIN=[
+ {id:'b-claude-limit',name:'Claude: писать «продолжить» после лимита',desc:'Когда на claude.ai появляется плашка «Остановлено из-за лимита использования. Теперь можно попробовать снова», пишет «продолжить» и отправляет. «Повторить попытку» не нажимает, твой черновик в поле ввода не трогает.',type:'js',builtin:true,match:['claude.ai'],runAt:'dom-ready',params:[{key:'text',label:'Что отправить',type:'text',def:'продолжить'},{key:'phrase',label:'Текст плашки (варианты через |)',type:'text',def:'лимита использования. Теперь можно попробовать снова'},{key:'button',label:'Кнопка на плашке (варианты через |)',type:'text',def:'Повторить попытку'},{key:'cooldown',label:'Не чаще, чем раз в N секунд',type:'number',def:120}],code:String.raw`
+const P=MB.params,norm=s=>String(s||'').replace(/\s+/g,' ').trim().toLowerCase(),list=s=>String(s||'').split('|').map(norm).filter(Boolean);
+const TEXT=String(P.text||'продолжить'),phrases=list(P.phrase),labels=list(P.button),gap=Math.max(30,Number(P.cooldown)||120)*1000;
+if(!phrases.length||!labels.length)return;
+const shown=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};
+// плашка: кнопка «Повторить попытку», а рядом с ней нужный текст (одни только эти слова в переписке не считаются)
+const banner=()=>{
+ const b=[...document.querySelectorAll('button,[role="button"]')].filter(x=>labels.includes(norm(x.textContent))&&shown(x)).pop();
+ if(!b)return null;
+ for(let n=b.parentElement,i=0;n&&i<4;n=n.parentElement,i++){const t=norm(n.textContent);if(t.length>400)break;
+  if(phrases.some(p=>t.includes(p))){const mine=[...document.querySelectorAll('[data-testid="user-message"]')].pop();   // плашка должна быть ниже твоего последнего сообщения
+   return mine&&!(mine.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING)?null:n}}
+ return null;
+};
+const field=()=>[...document.querySelectorAll('div.ProseMirror[contenteditable="true"],[contenteditable="true"][role="textbox"],textarea')].filter(shown).pop();
+const value=e=>norm(e.tagName==='TEXTAREA'?e.value:e.textContent);
+const type=e=>{e.focus();if(e.tagName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,TEXT);e.dispatchEvent(new Event('input',{bubbles:true}))}else document.execCommand('insertText',false,TEXT)};
+const sendButton=()=>[...document.querySelectorAll('button[aria-label]')].filter(x=>/^(send message|send|отправить сообщение|отправить)$/i.test(x.getAttribute('aria-label').trim())&&!x.disabled&&x.getAttribute('aria-disabled')!=='true'&&shown(x)).pop();
+const enter=e=>e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
+const done=new WeakSet();let last=0,busy=false;
+const tick=async()=>{
+ if(busy)return;const b=banner();if(!b||done.has(b)||Date.now()-last<gap)return;
+ busy=true;
+ try{
+  await MB.sleep(2000);if(!banner())return;
+  const e=field();if(!e)return;
+  const now=value(e);if(now!==''&&now!==norm(TEXT))return;   // в поле твой черновик: не трогаем
+  if(now==='')type(e);
+  await MB.sleep(700);if(value(e)!==norm(TEXT)){MB.log('лимит: не удалось ввести текст');return}
+  const s=sendButton();if(s)s.click();else enter(e);
+  await MB.sleep(1500);
+  if(value(e)===norm(TEXT)){enter(e);await MB.sleep(1500)}
+  last=Date.now();
+  if(value(e)===norm(TEXT)){MB.log('лимит: текст введён, но отправить не получилось');return}
+  done.add(b);MB.log('лимит снят: отправлено «'+TEXT+'»');
+ }finally{busy=false}
+};
+setInterval(tick,3000);setTimeout(tick,1500);
+`},
  AC('b-claude-continue','Claude: нажимать «Продолжить»','Нажимает только ПОСЛЕДНЮЮ кнопку «Продолжить» и только когда чат прокручен вниз: старые кнопки выше не трогает.','claude.ai | Продолжить | 300 | last\nclaude.ai | Continue | 300 | last'),
  AC('b-cookies','Принимать окна cookie','Нажимает «Принять все» / «Accept all» в баннерах согласия на cookie.','* | Принять все | 800\n* | Принять все файлы cookie | 800\n* | Accept all | 800\n* | Accept all cookies | 800\n* | Allow all | 800'),
  AC('b-dismiss','Закрывать предложения подписки и уведомлений','Нажимает «Не сейчас», «Нет, спасибо», «No thanks», «Not now» во всплывающих окнах.','* | Не сейчас | 600\n* | Нет, спасибо | 600\n* | No thanks | 600\n* | Not now | 600\n* | Maybe later | 600'),
@@ -1329,13 +1399,14 @@ function bkDecrypt(buf,pw){
 async function backupData(){
  const profiles=load().map(q=>{const c=JSON.parse(JSON.stringify(q));if(c.vpn)c.vpn=dec(c.vpn);if(c.proxy&&c.proxy.pass)c.proxy.pass=dec(c.proxy.pass);return c}),cookies={};
  for(const q of profiles){try{cookies[q.id]=await session.fromPartition('persist:p-'+q.id).cookies.get({})}catch{cookies[q.id]=[]}}
- const {backupPwEnc,...st}=cfg;return{v:1,t:Date.now(),profiles,cookies,settings:st,bookmarks,scripts,history:history.slice(0,2000)};
+ const {backupPwEnc,...st}=cfg;return{v:1,t:Date.now(),profiles,cookies,settings:st,bookmarks,scripts,history:history.slice(0,2000),sets:loadSets()};
 }
 async function restoreBackup(d){
  const l=load(),byId=new Map(l.map(q=>[q.id,q]));let np=0,nc=0,nb=0;
  for(const q of d.profiles||[]){const c=JSON.parse(JSON.stringify(q));if(c.vpn)c.vpn=enc(c.vpn);if(c.proxy&&c.proxy.pass)c.proxy.pass=enc(c.proxy.pass);
   if(byId.has(c.id))Object.assign(byId.get(c.id),c);else{l.push(c);byId.set(c.id,c)}np++}
  save(l);
+ if(Array.isArray(d.sets)){const a=loadSets();for(const x of d.sets)if(x&&x.name&&Array.isArray(x.tabs)){const i=a.findIndex(y=>y.name===x.name);if(i<0)a.push(x);else a[i]=x}saveSets(a)}
  for(const [pid,list] of Object.entries(d.cookies||{})){if(!byId.has(pid))continue;const ses=session.fromPartition('persist:p-'+pid);
   for(const c of list||[]){try{const host=String(c.domain||'').replace(/^\./,'');if(!host)continue;
    await ses.cookies.set({url:(c.secure?'https':'http')+'://'+host+(c.path||'/'),name:c.name,value:c.value,...(c.hostOnly?{}:{domain:c.domain}),path:c.path||'/',secure:!!c.secure,httpOnly:!!c.httpOnly,...(c.expirationDate?{expirationDate:c.expirationDate}:{}),sameSite:c.sameSite||'unspecified'});nc++}catch{}}}
@@ -1613,6 +1684,32 @@ function fpShim(F){return `(()=>{try{
   if(navigator.connection){const rtt=[50,75,100][Math.floor(rr(11)*3)],dl=[5.4,9.6,10][Math.floor(rr(12)*3)],pr=Object.getPrototypeOf(navigator.connection),def=(k,v)=>{try{Object.defineProperty(pr,k,{get:mk(()=>v,'get '+k),configurable:true,enumerable:true})}catch(e){}};def('rtt',rtt);def('downlink',dl);def('effectiveType','4g');def('saveData',false)}
  }catch(e){}
 }catch(e){}})();`}
+function fpWorkerShim(F,lang){return `(()=>{try{
+ if(self.__mbFP)return;self.__mbFP=1;
+ const C=${JSON.stringify({cores:F.cores,mem:F.mem,gv:F.gpuV,gr:F.gpuR,seed:F.seed,cv:F.canvas,lang:lang||'',langs:lang?langsOf(lang).split(','):[]})};
+ const P=self.WorkerNavigator&&WorkerNavigator.prototype;if(!P)return;
+ const nat=new WeakMap(),ts=Function.prototype.toString;
+ const mk=(fn,name)=>{try{Object.defineProperty(fn,'name',{value:name,configurable:true})}catch(e){}nat.set(fn,'function '+name+'() { [native code] }');return fn};
+ const tsP=new Proxy(ts,{apply(t,th,a){return nat.has(th)?nat.get(th):Reflect.apply(t,th,a)}});nat.set(tsP,'function toString() { [native code] }');
+ try{Object.defineProperty(Function.prototype,'toString',{value:tsP,writable:true,configurable:true})}catch(e){}
+ const getter=(key,fn)=>{try{Object.defineProperty(P,key,{get:mk(fn,'get '+key),enumerable:true,configurable:true})}catch(e){}};
+ getter('hardwareConcurrency',()=>C.cores);
+ if('deviceMemory' in P)getter('deviceMemory',()=>C.mem);
+ if(C.lang){const L=Object.freeze(C.langs.slice());getter('language',()=>C.lang);getter('languages',()=>L)}
+ const gl=Q=>{if(!Q)return;const o=Q.getParameter;Q.getParameter=mk(function getParameter(p){if(p===37445)return C.gv;if(p===37446)return C.gr;return o.apply(this,arguments)},'getParameter')};
+ gl(self.WebGLRenderingContext&&WebGLRenderingContext.prototype);gl(self.WebGL2RenderingContext&&WebGL2RenderingContext.prototype);
+ if(C.cv&&self.OffscreenCanvasRenderingContext2D){const noise=i=>{let x=(i^C.seed)>>>0;x=Math.imul(x^(x>>>16),2246822507);x=Math.imul(x^(x>>>13),3266489909);return(x^(x>>>16))>>>0};
+  const og=OffscreenCanvasRenderingContext2D.prototype.getImageData;OffscreenCanvasRenderingContext2D.prototype.getImageData=mk(function getImageData(){const r=og.apply(this,arguments);try{const d=r.data;for(let i=0;i<d.length;i+=4){const h=noise(i);if(h%53===0){const c=h%3;d[i+c]=d[i+c]>0?d[i+c]-1:d[i+c]+1}}}catch(e){}return r},'getImageData')}
+}catch(e){}})();`}
+function childTarget(wc,pid,ev){   // фоновые потоки и кадры с других сайтов живут отдельно: передаём им подмены при подключении
+ const sid=ev&&ev.sessionId,type=ev&&ev.targetInfo&&ev.targetInfo.type;if(!sid)return;
+ const send=(m,x)=>{try{wc.debugger.sendCommand(m,x||{},sid).catch(()=>{})}catch{}};
+ try{const q=prof(pid);if(q){const F=fpResolve(q),ac=autoCheck(q),lang=q.lang||(ac&&ac.lang)||'';
+   if(type==='worker')send('Runtime.evaluate',{expression:fpWorkerShim(F,lang)});
+   else if(type==='iframe'){applyGeo({debugger:{attach(){},sendCommand:(m,x)=>wc.debugger.sendCommand(m,x,sid)}},q);send('Page.addScriptToEvaluateOnNewDocument',{source:fpShim(F),runImmediately:true})}
+ }}catch(e){log('child target: '+e.message)}
+ send('Runtime.runIfWaitingForDebugger');   // на случай, если браузер всё же поставил цель на паузу
+}
 function fpDoc(t){const q=prof(t.pid);if(!q)return;return setDocScript(t,'fp',fpShim(fpResolve(q)))}
 async function reapplyFp(pid){   // после смены отпечатка, часового пояса или языка: новые значения для уже открытых вкладок
  const q=prof(pid);if(!q)return;const ps=[];
@@ -1933,6 +2030,10 @@ H('bulkProxy',(e,{ids,text,repeat})=>{   // раздать прокси из с�
   for(const k of ['vpn','vpnNote','vpnPort','vpnDns','vpnCompat'])delete q[k];done.push(id)}
  save(l);pushMgr();for(const id of done)reconnectProfile(id).catch(x=>log('bulk proxy: '+x.message));
  return{n:done.length,bad,left:Math.max(0,parsed.length-done.length)}});
+H('setsList',()=>{const ids=new Set(load().map(q=>q.id));return loadSets().map(x=>({id:x.id,name:x.name,n:x.tabs.filter(y=>ids.has(y.pid)).length}))});
+H('setOpen',(e,id)=>openSet(id));
+H('setDelete',(e,id)=>{saveSets(loadSets().filter(x=>x.id!==id));return true});
+H('setFromProfiles',(e,ids)=>askSet((ids||[]).map(id=>{const q=prof(id);if(!q)return null;const u=startUrl(q);return{pid:id,title:q.name,url:/^https?:/i.test(u||'')?u:''}}).filter(Boolean)));
 H('openFpCheck',async(e,pid)=>{if(!prof(pid))return false;await newTab(pid,pathToFileURL(path.join(__dirname,'ui','fpcheck.html')).href);return true});
 H('moveTabs',(e,{ids,to})=>{const set=new Set(ids||[]),moving=tabs.filter(t=>set.has(t.id));if(!moving.length)return;const rest=tabs.filter(t=>!set.has(t.id));rest.splice(Math.max(0,Math.min(to,rest.length)),0,...moving);tabs.splice(0,tabs.length,...rest);pushTabs()});
 H('moveTab',(e,{id,to})=>{const i=tabs.findIndex(x=>x.id===id);if(i<0)return;const [t]=tabs.splice(i,1);tabs.splice(Math.max(0,Math.min(to,tabs.length)),0,t);pushTabs()});
@@ -2053,4 +2154,4 @@ app.whenReady().then(()=>{
 app.on('before-quit',()=>{apiStop();writeRunState(true);saveStatsNow();saveHistNow();for(const j of running.values()){kill(j.chrome);cleanup(j)}for(const t of tunnels.values())cleanup(t)});
 
 // ---------- самопроверка: только при запуске из исходников (GitHub Actions), в установленной программе не работает ----------
-if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,activate:id=>{setActive(id);layout();pushTabs()},windows:()=>windows}));
+if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,builtinCode:(id,params)=>{const sc=BUILTIN.find(x=>x.id===id);return userCode(sc,Object.fromEntries((sc.params||[]).map(q=>[q.key,q.def]).concat(Object.entries(params||{}))))},activate:id=>{setActive(id);layout();pushTabs()},storeSet,openSet,windowSetTabs,windows:()=>windows}));
