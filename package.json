@@ -9,7 +9,7 @@
   "test": "node tests/run-unit.js"
  },
  "devDependencies": {
-  "electron": "44.7.0",
+  "electron": "44.13.3",
   "electron-builder": "25.1.8"
  },
  "build": {
