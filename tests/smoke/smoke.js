@@ -32,7 +32,7 @@ module.exports=async api=>{
  const deep="<!doctype html><meta charset=\"utf-8\"><body><script>window.__deep=new Promise(res=>{const out={};let n=2;const one=()=>{if(--n===0)res(out)};try{const w=new Worker(URL.createObjectURL(new Blob(['postMessage("+seenBy+")'],{type:'text/javascript'})));w.onmessage=e=>{out.worker=e.data;one()};w.onerror=one}catch(e){one()}addEventListener('message',e=>{if(e.data&&e.data.frame){out.frame=e.data.frame;one()}});const f=document.createElement('iframe');f.src='http://other.test/frame';document.body.appendChild(f);setTimeout(()=>res(out),5000)})</script>";
  const frame="<!doctype html><script>parent.postMessage({frame:"+seenBy+"},'*')</script>";
  // подделка под чат claude.ai: для проверки скрипта «продолжить после лимита»
- const chat="<!doctype html><meta charset=\"utf-8\"><body><div data-testid=\"user-message\">скрипт для «Остановлено из-за лимита использования. Теперь можно попробовать снова.» и «Повторить попытку»</div><div id=\"slot\"></div><div class=\"ProseMirror\" contenteditable=\"true\" style=\"min-height:30px;width:400px;border:1px solid\"></div><button aria-label=\"Отправить сообщение\">↑</button><script>window.sent=[];const ed=document.querySelector('.ProseMirror');document.querySelector('[aria-label]').addEventListener('click',()=>{const v=ed.textContent.trim();if(v){sent.push(v);ed.textContent='';document.getElementById('slot').innerHTML=''}});window.limit=()=>{document.getElementById('slot').innerHTML='<div><span>Остановлено из-за лимита использования. Теперь можно попробовать снова.</span><button>Повторить попытку</button></div>'}</script>";
+ const chat="<!doctype html><meta charset=\"utf-8\"><body><div data-testid=\"user-message\">скрипт для «Остановлено из-за лимита использования. Теперь можно попробовать снова.» и «Повторить попытку»</div><div><p>Ответ с цитатой: «Остановлено из-за лимита использования. Теперь можно попробовать снова.» "+"и ещё длинный текст ответа помощника. ".repeat(30)+"</p><button aria-label=\"Повторить\">↻</button></div><div id=\"slot\"></div><fieldset><div data-testid=\"chat-input\" class=\"ProseMirror\" contenteditable=\"true\" style=\"min-height:30px;width:400px;border:1px solid\"><p data-placeholder=\"Ответить Claude\"><br></p></div><button aria-label=\"Отправить отзыв\">o</button><button aria-label=\"Отправить сообщение\">↑</button></fieldset><script>window.sent=[];window.wrong=0;const ed=document.querySelector('[data-testid=chat-input]'),slot=document.getElementById('slot'),empty=ed.innerHTML;window.clearBox=()=>{ed.innerHTML=empty};document.querySelector('[aria-label=\"Отправить отзыв\"]').onclick=()=>{wrong++};document.querySelector('[aria-label=\"Отправить сообщение\"]').onclick=()=>{const v=ed.textContent.trim();if(v){sent.push(v);clearBox();slot.innerHTML=''}};window.limit=()=>{slot.innerHTML='<div><div><div><span><svg width=\"16\" height=\"16\"><title>info</title></svg></span><div><span>Остановлено из-за лимита использования.</span><span>Теперь можно попробовать снова.</span></div></div><div><div><button type=\"button\"><span>Повторить</span> <span>попытку</span></button></div></div></div></div>'}</script>";
  const serve=(q,s)=>{s.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});s.end(/\/deep/.test(q.url)?deep:/\/frame/.test(q.url)?frame:/\/chat/.test(q.url)?chat:page)};
  const proxy=http.createServer((q,s)=>{seen.push(q.url);if(/\/drop/.test(q.url)){q.socket.destroy();return}serve(q,s)});
  proxy.on('connect',(q,sock)=>{sock.on('error',()=>{});sock.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')});
@@ -106,6 +106,17 @@ module.exports=async api=>{
    const second=W3.tabs[1];if(second){check('в открытом наборе остальные вкладки ждут своей очереди',!!second.deferred);api.useW(W3);api.activate(second.id);await sleep(1500);await loaded(second.view.webContents);
     check('вкладка из набора загружается при переключении',!second.deferred&&/^http/.test(second.view.webContents.getURL()),second.view.webContents.getURL())}
   }catch(e){check('набор вкладок сохраняется и открывается в новом окне',false,e.message)}
+  // своё расширение из папки
+  try{const dir=path.join(app.getPath('userData'),'my-extension');fs.mkdirSync(dir,{recursive:true});
+   fs.writeFileSync(path.join(dir,'manifest.json'),'\uFEFF// комментарий, как допускает Chrome\n'+JSON.stringify({manifest_version:3,name:'Проверочное',version:'1.0',content_scripts:[{matches:['http://smoke.test/*'],js:['c.js'],run_at:'document_end'}]}));
+   const mark=v=>fs.writeFileSync(path.join(dir,'c.js'),"document.documentElement.setAttribute('data-mbx','"+v+"')");mark('v1');
+   const r=await api.addExtFolder(dir);check('своя папка расширения принимается',r&&r.ok,r&&(r.error||r.name));
+   api.useW(W1);const x=await api.newTab(made.id,'http://smoke.test/ext');const xw=x.view.webContents;await loaded(xw);await sleep(500);
+   const g1=await js(xw,"document.documentElement.getAttribute('data-mbx')");check('расширение из своей папки работает на странице',g1==='v1',g1);
+   mark('v2');await api.extUnload(r.id);await api.applyExts([made.id]);await sleep(2500);await loaded(xw);await sleep(500);
+   const g2=await js(xw,"document.documentElement.getAttribute('data-mbx')");check('после правки файлов и «Перезагрузить» действует новая версия',g2==='v2',g2);
+   await api.extUnload(r.id);
+  }catch(e){check('своя папка расширения',false,e.message)}
   // скрипт «продолжить после лимита» в фоновой вкладке
   try{api.useW(W1);const c=await api.newTab(made.id,'http://smoke.test/chat');const cw=c.view.webContents;await loaded(cw);
    await js(cw,api.builtinCode('b-claude-limit',{cooldown:30})+';0');
@@ -113,10 +124,11 @@ module.exports=async api=>{
    await sleep(6000);const s0=await js(cw,'JSON.stringify(sent)');
    await js(cw,"document.querySelector('.ProseMirror').textContent='мой черновик';limit();0");await sleep(9000);
    const s1=await js(cw,"JSON.stringify([sent,document.querySelector('.ProseMirror').textContent])");
-   await js(cw,"document.querySelector('.ProseMirror').textContent='';0");await sleep(14000);const s2=await js(cw,'JSON.stringify(sent)');
+   await js(cw,"clearBox();0");await sleep(16000);const s2=await js(cw,'JSON.stringify(sent)'),wr=await js(cw,'wrong');
    check('скрипт лимита: слова в переписке его не запускают',s0==='[]',s0);
    check('скрипт лимита: черновик в поле не трогает',s1==='[[],"мой черновик"]',s1);
    check('скрипт лимита: после плашки сам пишет «продолжить» и отправляет один раз (вкладка в фоне)',s2==='["продолжить"]',s2);
+   check('скрипт лимита: не нажимает посторонние кнопки',wr===0,wr);
   }catch(e){check('скрипт лимита',false,e.message)}
   const m=app.getAppMetrics();notes.push('\nПамять всего: '+Math.round(m.reduce((a,x)=>a+x.memory.workingSetSize,0)/1024)+' МБ, процессов: '+m.length+'.');
  }catch(e){check('проверка дошла до конца',false,(e&&e.stack)||e)}

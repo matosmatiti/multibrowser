@@ -284,7 +284,7 @@ async function newTab(pid,url,bg,afterId,defer){
  on('did-start-navigation',(e,u,inPlace,main)=>{if(main&&!inPlace){t.blocked=0;t.translated=false;if(t.badge){t.badge=0;updateBadges()}userDocStart(t,u);adCosmetics(t,u);applyDark(t,u);try{const o=new URL(u).origin;if(o!==t.__org){t.__org=o;t.favId='';t.favData=''}}catch{}}});
  on('context-menu',(e,pr)=>ctxMenu(t,pr));
  on('console-message',(...a)=>{const ev=a[0]||{},msg=typeof a[2]==='string'?a[2]:ev.message;if(typeof msg!=='string'||msg.charCodeAt(0)!==1)return;const kind=msg.slice(1,4),data=msg.slice(4);
-  if(kind==='MBN')notifyMsg(wc,data,ev.frame);else if(kind==='MBP')pasteImage(wc,ev.frame);else if(kind==='MBB'){try{const o=JSON.parse(data);t.badge=Math.max(0,Math.min(9999,Math.round(o.n<0?1:o.n)||0));updateBadges()}catch{}}else if(kind==='MBF'){try{fileChooser(t,wc,JSON.parse(data))}catch{}}else if(kind==='MBA'){try{const o=JSON.parse(data),h=new URL(o.url).hostname;   // «Продолжить небезопасно» принимается только со страницы ошибки и только для адреса, который не открылся
+  if(kind==='MBG'){t.scriptLogs=(t.scriptLogs||0)+1;if(t.scriptLogs<=60)log('[скрипт] '+String(data).slice(0,900))}else if(kind==='MBN')notifyMsg(wc,data,ev.frame);else if(kind==='MBP')pasteImage(wc,ev.frame);else if(kind==='MBB'){try{const o=JSON.parse(data);t.badge=Math.max(0,Math.min(9999,Math.round(o.n<0?1:o.n)||0));updateBadges()}catch{}}else if(kind==='MBF'){try{fileChooser(t,wc,JSON.parse(data))}catch{}}else if(kind==='MBA'){try{const o=JSON.parse(data),h=new URL(o.url).hostname;   // «Продолжить небезопасно» принимается только со страницы ошибки и только для адреса, который не открылся
    if(/error\.html/.test(wc.getURL())&&o.url===t.failUrl){certAllow.add(t.pid+'|'+h);wc.loadURL(o.url)}}catch{}}else if(kind==='MBL'){try{const o=JSON.parse(data);if(/^https?:/i.test(o.u))newTab(t.pid,o.u,!!o.bg,t.id)}catch{}}});
  on('page-favicon-updated',(e,icons)=>favFetch(t,icons));
  on('did-fail-load',(e,code,desc,url,isMain)=>{   // страница не открылась: понятное объяснение вместо пустого окна
@@ -755,42 +755,76 @@ function urlMatch(pat,url){
 const AC=(id,name,desc,rules)=>({id,name,desc,type:'autoclick',builtin:true,params:[{key:'rules',label:'Правила: сайт | текст кнопки или CSS-селектор | задержка, мс | last (только последняя кнопка)',type:'text',def:rules}]});
 const BUILTIN=[
  {id:'b-claude-limit',name:'Claude: писать «продолжить» после лимита',desc:'Когда на claude.ai появляется плашка «Остановлено из-за лимита использования. Теперь можно попробовать снова», пишет «продолжить» и отправляет. «Повторить попытку» не нажимает, твой черновик в поле ввода не трогает.',type:'js',builtin:true,match:['claude.ai'],runAt:'dom-ready',params:[{key:'text',label:'Что отправить',type:'text',def:'продолжить'},{key:'phrase',label:'Текст плашки (варианты через |)',type:'text',def:'лимита использования. Теперь можно попробовать снова'},{key:'button',label:'Кнопка на плашке (варианты через |)',type:'text',def:'Повторить попытку'},{key:'cooldown',label:'Не чаще, чем раз в N секунд',type:'number',def:120}],code:String.raw`
-const P=MB.params,norm=s=>String(s||'').replace(/\s+/g,' ').trim().toLowerCase(),list=s=>String(s||'').split('|').map(norm).filter(Boolean);
-const TEXT=String(P.text||'продолжить'),phrases=list(P.phrase),labels=list(P.button),gap=Math.max(30,Number(P.cooldown)||120)*1000;
-if(!phrases.length||!labels.length)return;
+const P=MB.params,letters=s=>String(s||'').toLowerCase().replace(/ё/g,'е').replace(/[^a-zа-я0-9]+/g,''),list=s=>String(s||'').split('|').map(letters).filter(Boolean);
+const TEXT=String(P.text||'продолжить'),WANT=letters(TEXT),phrases=list(P.phrase),labels=list(P.button),gap=Math.max(30,Number(P.cooldown)||120)*1000;
+if(!phrases.length||!WANT)return;
 const shown=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};
-// плашка: кнопка «Повторить попытку», а рядом с ней нужный текст (одни только эти слова в переписке не считаются)
-const banner=()=>{
- const b=[...document.querySelectorAll('button,[role="button"]')].filter(x=>labels.includes(norm(x.textContent))&&shown(x)).pop();
- if(!b)return null;
- for(let n=b.parentElement,i=0;n&&i<4;n=n.parentElement,i++){const t=norm(n.textContent);if(t.length>400)break;
-  if(phrases.some(p=>t.includes(p))){const mine=[...document.querySelectorAll('[data-testid="user-message"]')].pop();   // плашка должна быть ниже твоего последнего сообщения
-   return mine&&!(mine.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING)?null:n}}
- return null;
+// сообщение в углу страницы и строка в журнале программы: видно, что скрипт работает и на чём остановился
+let box=null,hide=0;const said=new Set();
+const note=msg=>console.log('\u0001MBG[лимит] '+msg);
+const say=(msg,once)=>{if(once){if(said.has(msg))return;said.add(msg)}
+ note(msg);if(!box){box=document.createElement('div');box.setAttribute('data-mb-note','1');box.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483647;max-width:340px;padding:10px 14px;border-radius:10px;background:#1b2230;color:#e6e9f0;font:13px/1.4 "Segoe UI",sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.45);pointer-events:none'}
+ box.textContent='MultiBrowser · '+msg;(document.body||document.documentElement).appendChild(box);clearTimeout(hide);hide=setTimeout(()=>box.remove(),7000)};
+// устройство плашки (только сама плашка, без переписки): пригодится, если что-то не распознается
+let described=false;const describe=n=>{if(described)return;described=true;
+ const walk=(x,d)=>x.tagName.toLowerCase()+(x.getAttribute('role')?'[role='+x.getAttribute('role')+']':'')+(x.getAttribute('data-testid')?'[testid='+x.getAttribute('data-testid')+']':'')+(x.getAttribute('aria-label')?'[label='+x.getAttribute('aria-label').slice(0,30)+']':'')+(x.children.length&&d<6?'{'+[...x.children].slice(0,6).map(c=>walk(c,d+1)).join(',')+'}':'"'+String(x.textContent||'').trim().slice(0,50)+'"');
+ note('устройство плашки: '+walk(n,0).slice(0,700))};
+// не считаются: поле ввода, твои сообщения, блоки кода и подсказки самой программы
+const SKIP='[contenteditable="true"],textarea,pre,code,[data-testid="user-message"],[data-mb-note]';
+// 1) место, где написаны слова плашки (слова могут быть разбиты на несколько элементов)
+const wordsAt=()=>{if(!document.body)return null;const tails=phrases.map(p=>p.slice(-12));let found=null;
+ const w=document.createTreeWalker(document.body,4);
+ for(let t;(t=w.nextNode());){const v=letters(t.nodeValue);if(!v||!tails.some(k=>v.includes(k)||(v.length>=8&&k.includes(v))))continue;
+  for(let e=t.parentElement,i=0;e&&i<6;e=e.parentElement,i++){const all=letters(e.textContent);if(all.length>600)break;
+   if(phrases.some(p=>all.includes(p))){if(!e.closest(SKIP)&&shown(e))found=e;break}}}
+ return found};
+// 2) рядом кнопка «Повторить попытку»
+const withButton=e=>{if(!labels.length)return e;for(let n=e,i=0;n&&i<10;n=n.parentElement,i++){if(letters(n.textContent).length>700)break;
+  if([...n.querySelectorAll('button,[role="button"],a')].some(x=>{const l=letters(x.textContent)+'|'+letters(x.getAttribute('aria-label'));return labels.some(q=>l.includes(q))}))return n}
+ return null};
+const banner=()=>{const e=wordsAt();if(!e)return null;const b=withButton(e);
+ if(!b){describe(e.parentElement||e);say('вижу слова о лимите, но рядом нет кнопки «Повторить попытку»',true);return null}
+ const mine=[...document.querySelectorAll('[data-testid="user-message"]')].pop();   // плашка должна быть ниже твоего последнего сообщения
+ if(mine&&!b.contains(mine)&&!(mine.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING))return null;
+ return b};
+const field=()=>{for(const q of ['[data-testid="chat-input"]','div.ProseMirror[contenteditable="true"]','[contenteditable="true"][role="textbox"]','[contenteditable="true"]','textarea']){
+  const a=[...document.querySelectorAll(q)].filter(shown);if(a.length){const e=a[a.length-1];return e.isContentEditable||e.tagName==='TEXTAREA'?e:e.querySelector('[contenteditable="true"],textarea')||e}}return null};
+// что набрано в поле (серые подсказки вроде «Ответить…» не считаются)
+const value=e=>{if(!e)return'';if(e.tagName==='TEXTAREA')return letters(e.value);let t=String(e.textContent||'');
+ for(const x of e.querySelectorAll('[contenteditable="false"]'))t=t.replace(x.textContent||'','');
+ for(const x of [e,...e.querySelectorAll('[data-placeholder],[aria-placeholder]')]){const h=x.getAttribute('data-placeholder')||x.getAttribute('aria-placeholder');if(h)t=t.replace(h,'')}
+ return letters(t)};
+const type=async e=>{e.focus();
+ if(e.tagName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,TEXT);e.dispatchEvent(new Event('input',{bubbles:true}));return}
+ document.execCommand('insertText',false,TEXT);await MB.sleep(400);
+ if(value(field()||e)===''){try{const d=new DataTransfer();d.setData('text/plain',TEXT);(field()||e).dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))}catch(x){}}
 };
-const field=()=>[...document.querySelectorAll('div.ProseMirror[contenteditable="true"],[contenteditable="true"][role="textbox"],textarea')].filter(shown).pop();
-const value=e=>norm(e.tagName==='TEXTAREA'?e.value:e.textContent);
-const type=e=>{e.focus();if(e.tagName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,TEXT);e.dispatchEvent(new Event('input',{bubbles:true}))}else document.execCommand('insertText',false,TEXT)};
-const sendButton=()=>[...document.querySelectorAll('button[aria-label]')].filter(x=>/^(send message|send|отправить сообщение|отправить)$/i.test(x.getAttribute('aria-label').trim())&&!x.disabled&&x.getAttribute('aria-disabled')!=='true'&&shown(x)).pop();
-const enter=e=>e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
-const done=new WeakSet();let last=0,busy=false;
+const sendButton=e=>{const ok=x=>{const l=x.getAttribute('aria-label')||'';return /send|отправ/i.test(l)&&!/feedback|отзыв|report|жалоб/i.test(l)&&!x.disabled&&x.getAttribute('aria-disabled')!=='true'&&shown(x)};
+ for(let n=e&&e.parentElement,i=0;n&&i<6;n=n.parentElement,i++){const b=[...n.querySelectorAll('button[aria-label]')].filter(ok).pop();if(b)return b}
+ return [...document.querySelectorAll('button[aria-label]')].filter(ok).pop()};
+const enter=e=>e&&e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
+const stuck=()=>value(field())===WANT;
+const done=new WeakSet(),seen=new WeakSet();let last=0,busy=false;
 const tick=async()=>{
  if(busy)return;const b=banner();if(!b||done.has(b)||Date.now()-last<gap)return;
  busy=true;
  try{
+  if(!seen.has(b)){seen.add(b);describe(b);say('вижу плашку о лимите: через 2 секунды отправлю «'+TEXT+'»')}
   await MB.sleep(2000);if(!banner())return;
-  const e=field();if(!e)return;
-  const now=value(e);if(now!==''&&now!==norm(TEXT))return;   // в поле твой черновик: не трогаем
-  if(now==='')type(e);
-  await MB.sleep(700);if(value(e)!==norm(TEXT)){MB.log('лимит: не удалось ввести текст');return}
-  const s=sendButton();if(s)s.click();else enter(e);
-  await MB.sleep(1500);
-  if(value(e)===norm(TEXT)){enter(e);await MB.sleep(1500)}
+  const e=field();if(!e){say('не нашёл поле ввода');last=Date.now();return}
+  const now=value(e);if(now!==''&&now!==WANT){say('в поле есть твой черновик, ничего не отправляю',true);return}
+  if(now==='')await type(e);
+  await MB.sleep(800);
+  if(!stuck()){say('не получилось ввести текст в поле');last=Date.now();return}
+  const s=sendButton(field());if(s)s.click();else enter(field());
+  await MB.sleep(2000);
+  if(stuck()){enter(field());await MB.sleep(2000)}
   last=Date.now();
-  if(value(e)===norm(TEXT)){MB.log('лимит: текст введён, но отправить не получилось');return}
-  done.add(b);MB.log('лимит снят: отправлено «'+TEXT+'»');
- }finally{busy=false}
+  if(stuck()){say('текст введён, но отправить не получилось: нажми Enter');return}
+  done.add(b);say('отправил «'+TEXT+'»');
+ }catch(x){say('ошибка скрипта: '+(x&&x.message))}finally{busy=false}
 };
+say('скрипт «продолжить после лимита» включён на этой странице',true);
 setInterval(tick,3000);setTimeout(tick,1500);
 `},
  AC('b-claude-continue','Claude: нажимать «Продолжить»','Нажимает только ПОСЛЕДНЮЮ кнопку «Продолжить» и только когда чат прокручен вниз: старые кнопки выше не трогает.','claude.ai | Продолжить | 300 | last\nclaude.ai | Continue | 300 | last'),
@@ -1177,10 +1211,42 @@ function extName(dir,m){
   try{const j=JSON.parse(fs.readFileSync(path.join(dir,'_locales',lang,'messages.json'),'utf8')),k=Object.keys(j).find(x=>x.toLowerCase()===mm[1].toLowerCase());if(k&&j[k].message)return j[k].message}catch{}}
  return m.name;
 }
+// свои расширения из папки (как «Загрузить распакованное» в Chrome): загружаются прямо из неё, правки применяются кнопкой «Перезагрузить»
+const extDevList=()=>Array.isArray(cfg.extDev)?cfg.extDev.filter(x=>x&&x.id&&x.dir):[];
+const extDevId=dir=>[...require('crypto').createHash('sha256').update(path.resolve(dir).toLowerCase()).digest('hex').slice(0,32)].map(h=>'abcdefghijklmnop'[parseInt(h,16)]).join('');
+const extDir=id=>{const d=extDevList().find(x=>x.id===id);return d?d.dir:path.join(EXD(),id)};
+function readManifest(dir){   // Chrome допускает в manifest.json комментарии и метку BOM
+ const raw=fs.readFileSync(path.join(dir,'manifest.json'),'utf8').replace(/^\uFEFF/,'');
+ try{return JSON.parse(raw)}catch{return JSON.parse(raw.replace(/\/\*[\s\S]*?\*\//g,'').replace(/^\s*\/\/.*$/gm,''))}
+}
+function devInfo(d){try{const m=readManifest(d.dir);return{id:d.id,name:extName(d.dir,m)||path.basename(d.dir),version:m.version||'',mv:m.manifest_version||0,dev:true,dir:d.dir}}
+ catch{return{id:d.id,name:path.basename(d.dir),version:'',mv:0,dev:true,dir:d.dir,error:'Папка или manifest.json не найдены'}}}
+async function extCheck(dir){   // пробная загрузка в отдельный закрытый от сети раздел: видно, примет ли расширение Chromium
+ const s=session.fromPartition('persist:ext-check');try{await s.setProxy({proxyRules:'http://127.0.0.1:9'})}catch{}
+ const api=s.extensions||s,x=await api.loadExtension(dir,{allowFileAccess:true});try{api.removeExtension(x.id)}catch{}
+}
+async function extUnload(id){for(const [part,m] of extLoaded){const rt=m&&m.get&&m.get(id);if(!rt)continue;try{const s=session.fromPartition(part),api=s.extensions||s;api.removeExtension(typeof rt==='string'?rt:rt.id)}catch{}m.delete(id)}}
+async function applyExts(pids){   // включённые расширения сразу загружаются в уже открытые профили, их вкладки обновляются
+ for(const pid of pids){const q=prof(pid);if(!q)continue;const part='persist:p-'+pid,open=windows.some(W=>!W.dead&&W.tabs.some(t=>!t.kind&&t.pid===pid));
+  if(!open&&!extLoaded.has(part))continue;
+  try{await loadExts(session.fromPartition(part),q,part)}catch(e){log('ext apply: '+e.message)}reloadProfileTabs(pid)}
+}
+async function addExtFolder(dir){
+ let m;try{m=readManifest(dir)}catch(x){return{error:fs.existsSync(path.join(dir,'manifest.json'))?'manifest.json не читается: '+x.message:'В этой папке нет manifest.json. Выбери ту папку, в которой он лежит.'}}
+ if(![2,3].includes(m.manifest_version))return{error:'Неподдерживаемая версия расширения (manifest_version: '+m.manifest_version+')'}
+ try{await extCheck(dir)}catch(x){return{error:'Chromium не принял расширение: '+x.message}}
+ const id=extDevId(dir);if(!extDevList().some(x=>x.id===id))cfg.extDev=[...extDevList(),{id,dir}];
+ cfg.extAll=[...new Set([...(cfg.extAll||[]),id])];saveCfg();
+ const l=load();for(const q of l)q.exts=[...new Set([...(q.exts||[]),id])];save(l);
+ await extUnload(id);await applyExts(l.map(q=>q.id));
+ return{ok:true,id,name:extName(dir,m)||path.basename(dir)};
+}
 function extList(){
- try{return fs.readdirSync(EXD(),{withFileTypes:true}).filter(d=>d.isDirectory()&&/^[a-p]{32}$/.test(d.name)).map(d=>{const dir=path.join(EXD(),d.name);
-  try{const m=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'),'utf8'));return{id:d.name,name:extName(dir,m)||d.name,version:m.version||'',mv:m.manifest_version||0}}catch{return{id:d.name,name:d.name,version:'',mv:0}}})}
- catch{return[]}
+ let a=[];
+ try{a=fs.readdirSync(EXD(),{withFileTypes:true}).filter(d=>d.isDirectory()&&/^[a-p]{32}$/.test(d.name)).map(d=>{const dir=path.join(EXD(),d.name);
+  try{const m=readManifest(dir);return{id:d.name,name:extName(dir,m)||d.name,version:m.version||'',mv:m.manifest_version||0}}catch{return{id:d.name,name:d.name,version:'',mv:0}}})}catch{}
+ const have=new Set(a.map(x=>x.id));for(const d of extDevList())if(!have.has(d.id))a.push(devInfo(d));
+ return a;
 }
 function unzipTo(buf,dir){
  let off=0;if(buf.toString('latin1',0,4)==='Cr24'){const v=buf.readUInt32LE(4);off=v===3?12+buf.readUInt32LE(8):16+buf.readUInt32LE(8)+buf.readUInt32LE(12)}
@@ -1212,6 +1278,7 @@ async function extInstall(input){
 async function extUpdateAll(){   // раз в сутки: скачиваем расширения заново и заменяем, если версия новее
  const res=[];
  for(const x of extList()){
+  if(x.dev)continue;   // свои расширения из папки не обновляются из магазина
   const tmp=path.join(EXD(),'.tmp-'+x.id);
   try{const buf=await extFetchCrx(x.id);fs.rmSync(tmp,{recursive:true,force:true});fs.mkdirSync(tmp,{recursive:true});unzipTo(buf,tmp);
    const mf=JSON.parse(fs.readFileSync(path.join(tmp,'manifest.json'),'utf8'));
@@ -1228,7 +1295,7 @@ async function extUpdateAll(){   // раз в сутки: скачиваем р�
 }
 async function loadExts(ses,p,part){
  let m=extLoaded.get(part);if(!m){m=new Map();extLoaded.set(part,m)}
- for(const id of p.exts||[]){if(m.has(id))continue;const dir=path.join(EXD(),id);if(!fs.existsSync(dir))continue;
+ for(const id of p.exts||[]){if(m.has(id))continue;const dir=extDir(id);if(!fs.existsSync(dir))continue;
   try{m.set(id,await (ses.extensions||ses).loadExtension(dir,{allowFileAccess:true}))}catch(e){log('extension '+id+': '+e.message)}}
 }
 
@@ -1913,18 +1980,23 @@ H('suggestHide',()=>{if(menuOpen&&menuPayload.suggest)hideMenu()});
 H('extList',()=>({all:cfg.extAll||[],exts:extList(),profiles:load().map(p=>({id:p.id,name:p.name,color:colorOf(p.id),enabled:p.exts||[]}))}));
 H('extInstall',async(e,input)=>{try{const id=await extInstall(input);
  const set=new Set(cfg.extAll||[]);set.add(id);cfg.extAll=[...set];saveCfg();   // новое расширение по умолчанию включается для всех профилей
- const l=load();for(const q of l){const s2=new Set(q.exts||[]);s2.add(id);q.exts=[...s2]}save(l);
+ const l=load();for(const q of l){const s2=new Set(q.exts||[]);s2.add(id);q.exts=[...s2]}save(l);await applyExts(l.map(q=>q.id));
  return{ok:true,id}}catch(x){return{error:x.message}}});
 H('extAll',(e,{id,on})=>{const set=new Set(cfg.extAll||[]);if(on)set.add(id);else set.delete(id);cfg.extAll=[...set];saveCfg();
- if(on){const l=load(),ch=[];for(const q of l){const s2=new Set(q.exts||[]);if(!s2.has(id)){s2.add(id);q.exts=[...s2];ch.push(q.id)}}save(l);for(const pid of ch)reloadProfileTabs(pid)}
+ if(on){const l=load(),ch=[];for(const q of l){const s2=new Set(q.exts||[]);if(!s2.has(id)){s2.add(id);q.exts=[...s2];ch.push(q.id)}}save(l);applyExts(ch).catch(x=>log('ext: '+x.message))}
  return true});
 H('extUpdate',async()=>extUpdateAll());
 H('extToggle',async(e,{id,pid,on})=>{const l=load(),p=l.find(x=>x.id===pid);if(!p)return false;const set=new Set(p.exts||[]);if(on)set.add(id);else set.delete(id);p.exts=[...set];save(l);
  if(!on){const part='persist:p-'+pid,m=extLoaded.get(part),ex=m&&m.get(id);if(ex){try{await (()=>{const x=session.fromPartition(part);return (x.extensions||x).removeExtension(ex.id)})()}catch{}m.delete(id)}}
- reloadProfileTabs(pid);return true});
+ if(on)await applyExts([pid]);else reloadProfileTabs(pid);return true});
+H('extAddFolder',async()=>{const r=await openDlg(curW&&curW.win,{title:'Папка расширения (в ней лежит manifest.json)',properties:['openDirectory']});
+ if(!r||r.canceled||!r.filePaths||!r.filePaths[0])return{canceled:true};return addExtFolder(r.filePaths[0])});
+H('extReload',async(e,id)=>{const d=extDevList().find(x=>x.id===id);if(!d)return{error:'Это расширение не из своей папки'};
+ try{readManifest(d.dir);await extCheck(d.dir)}catch(x){return{error:'Не перезагружено: '+x.message}}
+ await extUnload(id);await applyExts(load().filter(q=>(q.exts||[]).includes(id)).map(q=>q.id));return{ok:true}});
 H('extRemove',async(e,id)=>{
  for(const [part,m] of extLoaded){const ex=m.get(id);if(ex){try{await (()=>{const x=session.fromPartition(part);return (x.extensions||x).removeExtension(ex.id)})()}catch{}m.delete(id)}}
- const l=load();for(const p of l)if(p.exts)p.exts=p.exts.filter(x=>x!==id);save(l);cfg.extAll=(cfg.extAll||[]).filter(x=>x!==id);saveCfg();try{fs.rmSync(path.join(EXD(),id),{recursive:true,force:true})}catch{}return true});
+ const l=load();for(const p of l)if(p.exts)p.exts=p.exts.filter(x=>x!==id);save(l);cfg.extAll=(cfg.extAll||[]).filter(x=>x!==id);cfg.extDev=extDevList().filter(x=>x.id!==id);saveCfg();try{fs.rmSync(path.join(EXD(),id),{recursive:true,force:true})}catch{}return true});
 H('profMeta',(e,{ids,folder,addTags,removeTags,color,icon})=>{
  const set=new Set(ids||[]),l=load();
  for(const q of l){if(!set.has(q.id))continue;
@@ -2154,4 +2226,4 @@ app.whenReady().then(()=>{
 app.on('before-quit',()=>{apiStop();writeRunState(true);saveStatsNow();saveHistNow();for(const j of running.values()){kill(j.chrome);cleanup(j)}for(const t of tunnels.values())cleanup(t)});
 
 // ---------- самопроверка: только при запуске из исходников (GitHub Actions), в установленной программе не работает ----------
-if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,builtinCode:(id,params)=>{const sc=BUILTIN.find(x=>x.id===id);return userCode(sc,Object.fromEntries((sc.params||[]).map(q=>[q.key,q.def]).concat(Object.entries(params||{}))))},activate:id=>{setActive(id);layout();pushTabs()},storeSet,openSet,windowSetTabs,windows:()=>windows}));
+if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,addExtFolder,extUnload,applyExts,builtinCode:(id,params)=>{const sc=BUILTIN.find(x=>x.id===id);return userCode(sc,Object.fromEntries((sc.params||[]).map(q=>[q.key,q.def]).concat(Object.entries(params||{}))))},activate:id=>{setActive(id);layout();pushTabs()},storeSet,openSet,windowSetTabs,windows:()=>windows}));

@@ -23,6 +23,7 @@ input[type=checkbox]{accent-color:var(--a);width:16px;height:16px}#msg{min-heigh
 <h1>Расширения</h1>
 <div class="m">Вставь ссылку на расширение из Chrome Web Store или его идентификатор: программа скачает его и положит в локальную папку, дальше включай по профилям.</div>
 <div class="add"><input id="src" placeholder="https://chromewebstore.google.com/detail/…/идентификатор" aria-label="Ссылка или идентификатор расширения"><button class="p" id="inst">Установить</button><button id="upd">Проверить обновления</button></div>
+<div class="add"><button id="folder">Загрузить свою папку</button><span class="m">Папка, в которой лежит manifest.json. Расширение работает прямо из неё: поправил файлы, нажми «Перезагрузить».</span></div>
 <div id="msg"></div>
 <div class="note">Расширения работают частично: у программы нет кнопок расширений на панели и их всплывающих окон, а часть расширений (особенно Manifest V3) может не запуститься. Лучше всего подходят расширения, которые работают на самих страницах (тёмная тема, переводчики, блокировщики, менеджеры закладок). Расширения применяются во вкладках оболочки, не в усиленном режиме.</div>
 <div id="list"></div><div id="none" class="m" hidden>Расширений пока нет.</div>

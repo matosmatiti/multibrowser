@@ -25,6 +25,15 @@ setTimeout(()=>{console.log('TIMEOUT');process.exit(2)},60000);
  c=await child('iframe','s-f');const nm=c.map(x=>x[0]);
  out('cross-site frame gets timezone, language, fingerprint script, then resumes:',nm.includes('Emulation.setTimezoneOverride')&&nm.includes('Emulation.setLocaleOverride')&&c.some(x=>x[0]==='Page.addScriptToEvaluateOnNewDocument'&&x[1].source.includes('__mbFP'))&&nm[nm.length-1]==='Runtime.runIfWaitingForDebugger');
  c=await child('service_worker','s-s');out('any other target is only resumed (never left hanging):',c.map(x=>x[0]).join()==='Runtime.runIfWaitingForDebugger');
+ // ---------- расширение из своей папки ----------
+ const dir=path.join(H.tmp,'my-ext');fs.mkdirSync(dir,{recursive:true});
+ H.importFile=dir;let r=await call('extAddFolder');out('folder without manifest is rejected:',/manifest/.test(r.error||''));
+ fs.writeFileSync(path.join(dir,'manifest.json'),'\uFEFF// comment\n{"manifest_version":3,"name":"Mine","version":"2.0"}');
+ r=await call('extAddFolder');let E=await call('extList');const mine=E.exts.find(x=>x.dev);
+ out('own folder added (BOM and comment allowed):',r.ok===true&&!!mine&&mine.name==='Mine'&&mine.version==='2.0'&&mine.dir===dir);
+ out('enabled for every profile:',E.profiles.every(q=>q.enabled.includes(mine.id)),'| reload works:',(await call('extReload',mine.id)).ok===true);
+ await call('extRemove',mine.id);E=await call('extList');out('removing keeps the files in the folder:',!E.exts.some(x=>x.dev)&&fs.existsSync(path.join(dir,'manifest.json')));
+ H.importFile=null;out('cancel adds nothing:',(await call('extAddFolder')).canceled===true);
  // ---------- наборы вкладок ----------
  await call('newTab',ps[1].id);await H.wait(150);
  const pr=call('setFromProfiles',[ps[0].id,ps[1].id]);await H.wait(150);
