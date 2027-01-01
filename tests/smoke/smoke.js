@@ -130,6 +130,17 @@ module.exports=async api=>{
    check('скрипт лимита: после плашки сам пишет «продолжить» и отправляет один раз (вкладка в фоне)',s2==='["продолжить"]',s2);
    check('скрипт лимита: не нажимает посторонние кнопки',wr===0,wr);
   }catch(e){check('скрипт лимита',false,e.message)}
+  // освобождение памяти
+  try{const openAt=async n=>{api.useW(W1);const x=await api.newTab(made.id,'http://smoke.test/mem'+n);await loaded(x.view.webContents);return x};
+   const a1=await openAt(1),a2=await openAt(2),a3=await openAt(3);
+   await js(a2.view.webContents,"document.body.insertAdjacentHTML('beforeend','<textarea></textarea>');document.querySelector('textarea').value='черновик';0");
+   await sleep(1500);const freed=await within(api.freeTabs({}),30000,-1);await sleep(2500);
+   const url=x=>x.view.webContents.getURL();
+   check('«Освободить память» выгружает неактивную вкладку',freed>0&&!!a1.deferred&&url(a1)==='about:blank',freed+' вкл.');
+   check('открытая вкладка и вкладка с набранным текстом не выгружаются',!a3.deferred&&!a2.deferred&&/mem2/.test(url(a2))&&/mem3/.test(url(a3)));
+   api.useW(W1);api.activate(a1.id);await sleep(1200);await loaded(a1.view.webContents);const em=await early(a1.view.webContents);
+   check('выгруженная вкладка загружается снова с подменами',/mem1/.test(url(a1))&&em&&em.cores===6&&em.tz==='America/Edmonton',url(a1));
+  }catch(e){check('освобождение памяти',false,e.message)}
   const m=app.getAppMetrics();notes.push('\nПамять всего: '+Math.round(m.reduce((a,x)=>a+x.memory.workingSetSize,0)/1024)+' МБ, процессов: '+m.length+'.');
  }catch(e){check('проверка дошла до конца',false,(e&&e.stack)||e)}
  check('без сбоев во время проверки',!crashes.length,crashes[0]);

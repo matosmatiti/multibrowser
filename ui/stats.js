@@ -28,7 +28,8 @@ async function loadMetrics(){const d=await api.metrics();$('tot').textContent='�
   const c4=el('td');const bar=el('div',null,'bar');bar.style.width=Math.max(2,Math.round(t.memMB/mx*120))+'px';c4.append(el('span',fmtMB(t.memMB)),bar);
   const c6=el('td'),sh=el('button','Показать'),rl=el('button','Обновить'),sl=el('button','Выгрузить'),cl=el('button','Закрыть');sl.title='Освободить память: страница загрузится заново, когда на вкладку вернёшься';sl.disabled=t.deferred;sl.onclick=async()=>{await api.metricsAct({tabId:t.tabId,act:'sleep'});loadMetrics()};sh.onclick=()=>api.metricsAct({tabId:t.tabId,act:'show'});rl.onclick=()=>api.metricsAct({tabId:t.tabId,act:'reload'});cl.onclick=async()=>{await api.metricsAct({tabId:t.tabId,act:'close'});loadMetrics()};c6.style.whiteSpace='nowrap';c6.append(sh,' ',rl,' ',sl,' ',cl);
   tr.append(c1,c2,el('td',String(t.win)),c4,el('td',t.cpu+' %'),c6);tb.append(tr)}
- const ot=$('otb');ot.replaceChildren();for(const o of d.other.sort((a,b)=>b.memMB-a.memMB)){const tr=el('tr');tr.append(el('td',({Browser:'Главный процесс',GPU:'Графика (GPU)',Utility:'Служебный',Tab:'Вкладка (вне списка)'})[o.type]||o.type),el('td',fmtMB(o.memMB)),el('td',o.cpu+' %'));ot.append(tr)}}
+ const ot=$('otb');ot.replaceChildren();for(const o of d.other.sort((a,b)=>b.memMB-a.memMB)){const tr=el('tr');tr.append(el('td',({Browser:'Главный процесс',GPU:'Графика (GPU)',Utility:'Служебный',Tab:'Расширения и служебные'})[o.type]||o.type),el('td',fmtMB(o.memMB)),el('td',o.cpu+' %'));ot.append(tr)}}
+$('free').onclick=async()=>{$('free').disabled=true;const n=await api.freeMemory();$('free').disabled=false;$('freen').textContent=n?'Выгружено вкладок: '+n:'Выгружать нечего';setTimeout(loadMetrics,1500)};
 // ---- хранилище
 let last=[];
 async function calc(){$('calc').disabled=true;$('calc').textContent='Считаю…';$('sttot').textContent='';

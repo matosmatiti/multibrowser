@@ -16,7 +16,7 @@ process.on('uncaughtException',e=>{try{log('uncaught: '+(e&&e.stack||e))}catch{}
 process.on('unhandledRejection',e=>{try{log('unhandled rejection: '+(e&&e.stack||e))}catch{}});
 try{let sd='force';try{sd=JSON.parse(fs.readFileSync(SETF(),'utf8')).siteDark||'force'}catch{}if(sd==='force')app.commandLine.appendSwitch('enable-features','WebContentsForceDark')}catch{}   // сайты по умолчанию в тёмной теме
 try{app.commandLine.appendSwitch('disable-features','CalculateNativeWinOcclusion,IntensiveWakeUpThrottling');if(!EARLY.ecoBg)['disable-renderer-backgrounding','disable-background-timer-throttling','disable-backgrounding-occluded-windows'].forEach(x=>app.commandLine.appendSwitch(x))}catch{}   // страницы не уходят в экономный режим
-const DEF={search:'google',home:'google',customHome:'',theme:'dark',siteDark:'force',adblock:true,restore:true,autoUpdate:true,downloadDir:'',bmBar:false,keepHistory:true,dlToast:true,translateTo:'ru',openBg:true,uaVersion:'',apiOn:false,apiPort:35777,autoBackup:false,autoBackupDir:'',autoBackupDays:7,taskbarBadge:true,restoreMode:'lazy',restoreEnhanced:true,windowStart:'last',stats:true,trimCache:true,cacheMB:150,noGpu:false,ecoBg:false,searchCustom:'',autoStart:false,autoGeo:true,ver:2};
+const DEF={search:'google',home:'google',customHome:'',theme:'dark',siteDark:'force',adblock:true,restore:true,autoUpdate:true,downloadDir:'',bmBar:false,keepHistory:true,dlToast:true,translateTo:'ru',openBg:true,uaVersion:'',apiOn:false,apiPort:35777,autoBackup:false,autoBackupDir:'',autoBackupDays:7,taskbarBadge:true,restoreMode:'lazy',restoreEnhanced:true,windowStart:'last',stats:true,trimCache:true,cacheMB:150,noGpu:false,ecoBg:false,sleepAfter:0,searchCustom:'',autoStart:false,autoGeo:true,ver:2};
 const ENG={google:'https://www.google.com/search?q=',duckduckgo:'https://duckduckgo.com/?q=',bing:'https://www.bing.com/search?q='};
 let cfg={...DEF},manual=false;
 const loadCfg=()=>{try{cfg={...DEF,...JSON.parse(fs.readFileSync(SETF(),'utf8'))}}catch{cfg={...DEF}}
@@ -42,7 +42,7 @@ let win=null,tabs=[],active=null,mode='top',curW=null,overlayW=null,nextId=1,res
 const windows=[];
 // Несколько окон: глобальные win/tabs/active/mode всегда указывают на «текущее» окно, useW(W) переключает контекст
 function useW(W){if(!W||W.dead)return false;curW=W;win=W.win;tabs=W.tabs;active=W.active;mode=W.mode;return true}
-function setActive(id){active=id;if(curW)curW.active=id}
+function setActive(id){const now=Date.now();for(const x of tabs)if(x.id===active||x.id===id)x.seen=now;active=id;if(curW)curW.active=id}
 function setMode(m){mode=m;if(curW)curW.mode=m}
 function ownerCtx(wc){if(!wc)return;for(const W of windows){if(W.dead)continue;if(W.win.webContents===wc||W.tabs.some(t=>t.view.webContents===wc)){useW(W);return}}if(overlayW)useW(overlayW)}
 const H=(ch,fn)=>ipcMain.handle(ch,(e,...a)=>{ownerCtx(e&&e.sender);return fn(e,...a)});
@@ -274,7 +274,7 @@ async function newTab(pid,url,bg,afterId,defer){
  try{if((p.exts||[]).length)await loadExts(ses,p,part)}catch(e){log('ext: '+e.message)}
  useW(W);
  const v=new WebContentsView({webPreferences:{session:ses,contextIsolation:true,sandbox:true,autoplayPolicy:enabledIds(p).includes('b-novideoauto')?'document-user-activation-required':'no-user-gesture-required'}});
- const t={id:nextId++,pid,view:v,title:'',url:url||startUrl(p),vpn,ready:false,loading:true,W,blocked:0};
+ const t={id:nextId++,pid,view:v,title:'',url:url||startUrl(p),vpn,ready:false,loading:true,W,blocked:0,seen:Date.now()};
  const ai=afterId?tabs.findIndex(x=>x.id===(W.anchor&&W.anchor.op===afterId?W.anchor.last:afterId)):-1;
  if(ai>=0){tabs.splice(ai+1,0,t);W.anchor={op:afterId,last:t.id}}else tabs.push(t);
  const wc=v.webContents;
@@ -581,6 +581,7 @@ function mainMenu(anchor){
  showMenu([
   {label:'Новая вкладка',hint:'Ctrl+T',fn:()=>{if(t&&!t.kind)newTab(t.pid,undefined,false,t.id);else profileMenu()}},
   {label:'Наборы вкладок…',fn:()=>setsMenu(anchor)},
+  {label:'Освободить память',hint:'выгрузить неактивные',fn:()=>freeNow()},
   {label:'Статистика и ресурсы',fn:()=>openPage('stats')},
   {label:'Горячие клавиши',hint:'F1',fn:()=>openPage('keys')},
   {label:'Вернуть закрытую вкладку или окно',hint:'Ctrl+Shift+T',fn:()=>reopenTab()},
@@ -943,6 +944,45 @@ function sleepTab(t){   // страница заменяется пустой и
  if(!t||t.kind||t.deferred||t.id===active||t.view.webContents.isDestroyed())return false;
  const wc=t.view.webContents,u=wc.getURL();if(!/^https?:/i.test(u))return false;
  t.deferred=u;t.url=u;try{wc.loadURL('about:blank')}catch{}pushTabs();return true;
+}
+// ---------- освобождение памяти: только по кнопке или по настройке «усыплять» (по умолчанию выключено) ----------
+const BG_SCRIPTS=new Set(['b-claude-limit','b-claude-continue','b-keepalive','b-autoreload','b-twitch-bonus']);
+const DIRTY_JS="(()=>{for(const e of document.querySelectorAll('textarea,input,[contenteditable=true],[contenteditable=\"\"]')){const tag=e.tagName;if(tag==='INPUT'&&!/^(text|search|email|url|tel|number|password)$/i.test(e.type))continue;const f=tag==='TEXTAREA'||tag==='INPUT',v=f?e.value:e.textContent;if(v&&v.trim()&&(!f||v!==e.defaultValue))return true}return false})()";
+function keepAwake(W,t,auto){   // что не выгружается: открытая сейчас, закреплённая, со звуком, с фоновым скриптом; при автоматике ещё и сайты с уведомлениями
+ if(t.kind||t.deferred||t.priming||t.id===W.active||t.pinned)return true;
+ const wc=t.view.webContents;if(wc.isDestroyed())return true;
+ try{if(wc.isCurrentlyAudible&&wc.isCurrentlyAudible())return true}catch{}
+ const url=wc.getURL();if(!/^https?:/i.test(url))return true;
+ const q=prof(t.pid);if(!q)return true;
+ const all=allScripts();if(enabledIds(q).some(id=>{const sc=all.find(x=>x.id===id);return sc&&(BG_SCRIPTS.has(id)||!sc.builtin)&&urlMatch(sc.match,url)}))return true;
+ if(auto){try{if((q.notifyPerms||{})[new URL(url).origin]===true)return true}catch{}}
+ return false;
+}
+async function freeTabs({auto,olderMs}={}){
+ let n=0;
+ for(const W of windows){if(W.dead)continue;
+  for(const t of [...W.tabs]){
+   if(keepAwake(W,t,auto)||(olderMs&&Date.now()-(t.seen||0)<olderMs))continue;
+   let dirty=true;try{dirty=await Promise.race([t.view.webContents.executeJavaScript(DIRTY_JS),pause(1500).then(()=>true)])}catch{}   // не отвечает или есть набранный текст: не трогаем
+   if(dirty||W.dead||!W.tabs.includes(t)||t.id===W.active)continue;
+   useW(W);if(sleepTab(t))n++;
+  }
+ }
+ return n;
+}
+async function freeNow(){
+ const n=await freeTabs({});
+ await appDialog({title:'Память',message:n?'Выгружено вкладок: '+n:'Выгружать нечего',detail:'Выгруженные вкладки загрузятся заново, когда на них переключишься. Остаются как есть: открытые сейчас, закреплённые, со звуком, с набранным и не отправленным текстом и с фоновыми скриптами.',buttons:['Понятно']});
+}
+function autoSleep(){const m=+cfg.sleepAfter||0;if(m>0)freeTabs({auto:true,olderMs:m*60000}).then(n=>{if(n)log('sleep: '+n+' tabs')}).catch(e=>log('sleep: '+e.message))}
+const memKB=x=>(x&&x.memory&&(x.memory.privateBytes||x.memory.workingSetSize))||0;   // на Windows privateBytes: столько занято в памяти и файле подкачки
+function memReport(){
+ const m=typeof app.getAppMetrics==='function'?app.getAppMetrics():[],byPid=new Map(m.map(x=>[x.pid,x])),by={},rows=[];
+ for(const x of m){const v=by[x.type]=by[x.type]||{n:0,kb:0};v.n++;v.kb+=memKB(x)}
+ for(const W of windows){if(W.dead)continue;for(const t of W.tabs){const wc=t.view.webContents;if(wc.isDestroyed())continue;const x=byPid.get(wc.getOSProcessId?wc.getOSProcessId():0);let host='';try{host=new URL(t.deferred||wc.getURL()).hostname}catch{}
+   rows.push({mb:x?Math.round(memKB(x)/1024):0,name:(prof(t.pid)||{}).name||t.kind||'?',host,sleep:!!t.deferred})}}
+ return['--- память ---','Всего: '+Math.round(m.reduce((a,x)=>a+memKB(x),0)/1024)+' МБ · процессов: '+m.length+' · окон: '+windows.filter(w=>!w.dead).length+' · вкладок: '+rows.length+' (выгружено: '+rows.filter(r=>r.sleep).length+') · расширений: '+extList().length+' · усиленных профилей: '+running.size,
+  ...Object.entries(by).map(([k,v])=>k+': '+Math.round(v.kb/1024)+' МБ ('+v.n+')'),...rows.sort((a,b)=>b.mb-a.mb).slice(0,12).map(r=>'  '+r.mb+' МБ · '+r.name+' · '+r.host+(r.sleep?' (выгружена)':''))].join('\n');
 }
 function reloadProfileTabs(pid){for(const W of windows){if(W.dead)continue;for(const t of W.tabs)if(!t.kind&&t.pid===pid&&!t.view.webContents.isDestroyed()){try{t.view.webContents.reload()}catch{}}}}
 
@@ -1823,7 +1863,7 @@ const openManager=bg=>openPage('manager',bg);
 H('openManager',()=>{openManager()});
 H('openSettings',()=>{openPage('settings')});
 H('getSettings',()=>{const {backupPwEnc,apiTokenEnc,...c}=cfg;return{...c,hasBackupPw:!!backupPwEnc,engineVer:engineVer(),chromium:process.versions.chrome,electron:process.versions.electron,version:app.getVersion(),dlDefault:app.getPath('downloads')}});
-H('setSettings',(e,p)=>{for(const k of Object.keys(DEF))if(k in p)cfg[k]=p[k];cfg.apiPort=Math.min(65535,Math.max(1024,parseInt(cfg.apiPort)||35777));cfg.cacheMB=Math.max(50,Math.min(2000,parseInt(cfg.cacheMB)||150));saveCfg();applyTheme();layout();pushBm();if('apiOn' in p||'apiPort' in p)apiApply();updateBadges();if('autoStart' in p)applyAutoStart();return true});
+H('setSettings',(e,p)=>{for(const k of Object.keys(DEF))if(k in p)cfg[k]=p[k];cfg.apiPort=Math.min(65535,Math.max(1024,parseInt(cfg.apiPort)||35777));cfg.cacheMB=Math.max(50,Math.min(2000,parseInt(cfg.cacheMB)||150));cfg.sleepAfter=[30,60,180].includes(+cfg.sleepAfter)?+cfg.sleepAfter:0;saveCfg();applyTheme();layout();pushBm();if('apiOn' in p||'apiPort' in p)apiApply();updateBadges();if('autoStart' in p)applyAutoStart();return true});
 H('checkUpdates',()=>manualCheck());
 H('toggleDownloads',()=>togglePanel());
 H('dlList',()=>dlList());
@@ -2015,7 +2055,7 @@ H('openProfiles',async(e,{ids,newWindow})=>{
 H('diagReport',()=>{   // отчёт для поддержки: версии и последние строки журнала без полных IP-адресов и паролей
  let lines='';try{lines=fs.readFileSync(LOG(),'utf8').split('\n').slice(-120).join('\n')}catch{}
  const mask=x=>x.replace(/\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b/g,'$1.$2.x.x').replace(/(password|pass|token|key)=\S+/gi,'$1=***');
- return mask(['MultiBrowser '+app.getVersion(),'Chromium '+process.versions.chrome+' / Electron '+process.versions.electron,'Windows '+require('os').release(),'Движок усиленного режима: '+(engineVer()||'?'),'Профилей: '+load().length,cfg.lastCrash?'Прошлый запуск завершился аварийно: '+JSON.stringify(cfg.lastCrash):'','','--- журнал ---',lines].join('\n'));
+ return mask(['MultiBrowser '+app.getVersion(),'Chromium '+process.versions.chrome+' / Electron '+process.versions.electron,'Windows '+require('os').release(),'Движок усиленного режима: '+(engineVer()||'?'),'Профилей: '+load().length,cfg.lastCrash?'Прошлый запуск завершился аварийно: '+JSON.stringify(cfg.lastCrash):'','',memReport(),'','--- журнал ---',lines].join('\n'));
 });
 H('openLogDir',()=>{try{shell.showItemInFolder(LOG())}catch{}return true});
 H('changelog',()=>{try{return fs.readFileSync(path.join(__dirname,'ui','changelog.md'),'utf8')}catch{return'Список изменений недоступен.'}});
@@ -2067,12 +2107,13 @@ H('statsGet',(e,days)=>{
  return{enabled:cfg.stats!==false,byDay,profiles,since:Object.keys(stats.days).sort()[0]||null}});
 H('openStats',()=>{openPage('stats');return true});
 H('statsReset',()=>{stats={days:{}};saveStatsNow();return true});
+H('freeMemory',()=>freeTabs({}));
 H('metrics',()=>{   // что сейчас занимает память и процессор
  const m=typeof app.getAppMetrics==='function'?app.getAppMetrics():[],byPid=new Map(m.map(x=>[x.pid,x])),rows=[],seen=new Set();
  for(const W of windows){if(W.dead)continue;for(const t of W.tabs){const wc=t.view.webContents;if(wc.isDestroyed())continue;const pid=typeof wc.getOSProcessId==='function'?wc.getOSProcessId():0,x=byPid.get(pid);if(pid)seen.add(pid);
-  rows.push({tabId:t.id,win:windows.filter(w=>!w.dead).indexOf(W)+1,profile:t.kind?PAGES[t.kind].title:((prof(t.pid)||{}).name||'?'),color:t.kind?'#8b93a5':colorOf(t.pid),title:t.title||t.url||'',memMB:x?Math.round(((x.memory&&x.memory.workingSetSize)||0)/1024):0,cpu:x&&x.cpu?+x.cpu.percentCPUUsage.toFixed(1):0,deferred:!!t.deferred})}}
- const other=m.filter(x=>!seen.has(x.pid)).map(x=>({type:x.type,pid:x.pid,memMB:Math.round(((x.memory&&x.memory.workingSetSize)||0)/1024),cpu:x.cpu?+x.cpu.percentCPUUsage.toFixed(1):0}));
- return{tabs:rows,other,total:Math.round(m.reduce((a,x)=>a+((x.memory&&x.memory.workingSetSize)||0),0)/1024)}});
+  rows.push({tabId:t.id,win:windows.filter(w=>!w.dead).indexOf(W)+1,profile:t.kind?PAGES[t.kind].title:((prof(t.pid)||{}).name||'?'),color:t.kind?'#8b93a5':colorOf(t.pid),title:t.title||t.url||'',memMB:x?Math.round(memKB(x)/1024):0,cpu:x&&x.cpu?+x.cpu.percentCPUUsage.toFixed(1):0,deferred:!!t.deferred})}}
+ const other=m.filter(x=>!seen.has(x.pid)).map(x=>({type:x.type,pid:x.pid,memMB:Math.round(memKB(x)/1024),cpu:x.cpu?+x.cpu.percentCPUUsage.toFixed(1):0}));
+ return{tabs:rows,other,total:Math.round(m.reduce((a,x)=>a+memKB(x),0)/1024)}});
 H('metricsAct',(e,{tabId,act})=>{for(const W of windows){if(W.dead)continue;const t=W.tabs.find(x=>x.id===tabId);if(!t)continue;useW(W);
  if(act==='close')closeTab(tabId);else if(act==='reload'&&!t.kind)t.view.webContents.reload();else if(act==='sleep')sleepTab(t);else if(act==='show')focusTab(W,t);return true}return false});
 H('storageInfo',()=>storageInfo());
@@ -2211,7 +2252,7 @@ function showWhatsNew(){const v=app.getVersion(),prev=cfg.lastVer;cfg.lastVer=v;
  if(prev&&prev!==v){const W=windows.find(w=>!w.dead&&!w.incognito);if(W&&useW(W))openPage('whatsnew')}}
 app.whenReady().then(()=>{
  if(!gotLock)return;
- loadCfg();applyTheme();loadDownloads();loadBm();loadScripts();loadAds();loadEngine(false).catch(()=>{});loadStats();loadRunState();writeRunState(false);setInterval(()=>writeRunState(false),60000);setInterval(statsTick,15000);setTimeout(()=>trimCachesAuto().catch(()=>{}),25000);
+ loadCfg();applyTheme();loadDownloads();loadBm();loadScripts();loadAds();loadEngine(false).catch(()=>{});loadStats();loadRunState();writeRunState(false);setInterval(()=>writeRunState(false),60000);setInterval(statsTick,15000);setInterval(autoSleep,60000);setTimeout(()=>trimCachesAuto().catch(()=>{}),25000);
  try{if(fs.statSync(LOG()).size>200000)fs.rmSync(LOG())}catch{}
  log('start v'+app.getVersion());
  try{app.setAppUserModelId('app.multibrowser')}catch{}
@@ -2226,4 +2267,4 @@ app.whenReady().then(()=>{
 app.on('before-quit',()=>{apiStop();writeRunState(true);saveStatsNow();saveHistNow();for(const j of running.values()){kill(j.chrome);cleanup(j)}for(const t of tunnels.values())cleanup(t)});
 
 // ---------- самопроверка: только при запуске из исходников (GitHub Actions), в установленной программе не работает ----------
-if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,addExtFolder,extUnload,applyExts,builtinCode:(id,params)=>{const sc=BUILTIN.find(x=>x.id===id);return userCode(sc,Object.fromEntries((sc.params||[]).map(q=>[q.key,q.def]).concat(Object.entries(params||{}))))},activate:id=>{setActive(id);layout();pushTabs()},storeSet,openSet,windowSetTabs,windows:()=>windows}));
+if(process.env.MB_SMOKE_SCRIPT&&!app.isPackaged)app.whenReady().then(()=>require(process.env.MB_SMOKE_SCRIPT)({app,webContents,PAGES,cfg:()=>cfg,load,save,addProfile,newTab,openPage,createWindow,useW,moveTabToWindow,addExtFolder,extUnload,applyExts,freeTabs,builtinCode:(id,params)=>{const sc=BUILTIN.find(x=>x.id===id);return userCode(sc,Object.fromEntries((sc.params||[]).map(q=>[q.key,q.def]).concat(Object.entries(params||{}))))},activate:id=>{setActive(id);layout();pushTabs()},storeSet,openSet,windowSetTabs,windows:()=>windows}));

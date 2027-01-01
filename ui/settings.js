@@ -2,13 +2,13 @@ const $=i=>document.getElementById(i);let t=null;
 function flash(){const o=$('ok');o.textContent='Сохранено';clearTimeout(t);t=setTimeout(()=>o.textContent='',1500)}
 async function save(p){await api.setSettings(p);flash()}
 async function init(){const c=await api.getSettings();
- for(const k of ['search','home','theme','siteDark','translateTo','restoreMode','windowStart'])$(k).value=c[k]||'';$('cacheMB').value=c.cacheMB||150;
+ for(const k of ['search','home','theme','siteDark','translateTo','restoreMode','windowStart','sleepAfter'])$(k).value=c[k]||'';$('sleepAfter').value=String(c.sleepAfter||0);$('cacheMB').value=c.cacheMB||150;
  for(const k of ['restore','autoUpdate','bmBar','keepHistory','dlToast','adblock','openBg','taskbarBadge','restoreEnhanced','trimCache','ecoBg','noGpu','stats','autoStart','autoGeo'])$(k).checked=!!c[k];
  const showDd=c=>{$('ddv').textContent=c.downloadDir||('Системная: '+c.dlDefault)};showDd(c);
  $('dd').onclick=async()=>{const f=await api.pickFolder();if(f){c.downloadDir=f;showDd(c);save({downloadDir:f})}};
  $('ddr').onclick=()=>{c.downloadDir='';showDd(c);save({downloadDir:''})};
  $('custom').value=c.customHome||'';$('cr').hidden=c.home!=='custom';$('ver').textContent=c.version+' · Chromium '+c.chromium+' · Electron '+c.electron+(c.engineVer?' · движок усиленного режима '+c.engineVer:'');
- for(const k of ['search','theme','translateTo','restoreMode','windowStart'])$(k).onchange=()=>save({[k]:$(k).value});
+ for(const k of ['search','theme','translateTo','restoreMode','windowStart','sleepAfter'])$(k).onchange=()=>save({[k]:$(k).value});
  $('cacheMB').onchange=()=>save({cacheMB:+$('cacheMB').value||150});
  $('searchCustom').value=c.searchCustom||'';$('scr').hidden=$('search').value!=='custom';$('search').addEventListener('change',()=>{$('scr').hidden=$('search').value!=='custom'});$('searchCustom').onchange=()=>save({searchCustom:$('searchCustom').value.trim()});$('openStats').onclick=()=>api.openStats();$('crashDir').onclick=()=>api.openCrashDumps();
  $('siteDark').onchange=()=>{save({siteDark:$('siteDark').value});api.alert('Изменение применится после перезапуска программы.')};
