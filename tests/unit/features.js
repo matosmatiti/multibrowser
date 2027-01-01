@@ -25,6 +25,9 @@ setTimeout(()=>{console.log('TIMEOUT');process.exit(2)},60000);
  c=await child('iframe','s-f');const nm=c.map(x=>x[0]);
  out('cross-site frame gets timezone, language, fingerprint script, then resumes:',nm.includes('Emulation.setTimezoneOverride')&&nm.includes('Emulation.setLocaleOverride')&&c.some(x=>x[0]==='Page.addScriptToEvaluateOnNewDocument'&&x[1].source.includes('__mbFP'))&&nm[nm.length-1]==='Runtime.runIfWaitingForDebugger');
  c=await child('service_worker','s-s');out('any other target is only resumed (never left hanging):',c.map(x=>x[0]).join()==='Runtime.runIfWaitingForDebugger');
+ // ---------- предзагрузочный скрипт ----------
+ const ask=sender=>{const e={sender,returnValue:undefined};H.ipcOn.get('mb-fp')(e);return e.returnValue};
+ out('preload gets the profile script for a tab:',String(ask(view.webContents)).includes('__mbFP'),'| and an empty answer (never nothing) for anything else:',ask({id:-1})==='');
  // ---------- расширение из своей папки ----------
  const dir=path.join(H.tmp,'my-ext');fs.mkdirSync(dir,{recursive:true});
  H.importFile=dir;let r=await call('extAddFolder');out('folder without manifest is rejected:',/manifest/.test(r.error||''));

@@ -69,7 +69,7 @@ const rebuildMeta=()=>{metaMap=new Map();for(const q of load())metaMap.set(q.id,
 const meta=id=>{if(!metaMap)rebuildMeta();return metaMap.get(id)||{}};
 const colorOf=id=>meta(id).color||autoColor(id),iconOf=id=>meta(id).icon||'';
 const connKind=q=>q.vpn?'VPN-конфиг'+(q.vpnNote?' (AWG→WG)':''):q.proxy?q.proxy.type.toUpperCase()+' '+q.proxy.host+':'+q.proxy.port:'Без прокси';
-const pushMgr=()=>{saveSoon();for(const W of windows)for(const t of W.tabs)if(t.kind==='manager'&&!t.view.webContents.isDestroyed())t.view.webContents.send('state',[...running.keys()])};
+const pushMgr=()=>{saveSoon();for(const W of windows)for(const t of W.tabs)if(t.kind==='manager'&&!(!t.view.webContents||t.view.webContents.isDestroyed()))t.view.webContents.send('state',[...running.keys()])};
 const view=()=>load().map(p=>({id:p.id,name:p.name,lastCheck:p.lastCheck||null,note:p.note||'',lastUsed:p.lastUsed||0,created:p.created||0,color:colorOf(p.id),icon:p.icon||'',folder:p.folder||'',tags:p.tags||[],start:p.start||'',startUrl:p.startUrl||'',scripts:enabledIds(p),kind:(p.vpn?'VPN-конфиг'+(p.vpnNote?' (AWG→WG)':''):p.proxy?p.proxy.type.toUpperCase()+' '+p.proxy.host+':'+p.proxy.port:'Без прокси')+(p.tz?' · '+p.tz:'')}));
 
 // ---------- подключения: прокси с логином и VPN-конфиги (WireGuard) через sing-box ----------
@@ -229,7 +229,7 @@ function darkWanted(url){   // принудительная тёмная тем�
 }
 const DARK_PROBE=`(()=>{const lum=c=>{const m=String(c).match(/rgba?\(([^)]+)\)/);if(!m)return null;const p=m[1].split(',').map(Number);if(p.length>3&&p[3]===0)return null;return (0.2126*p[0]+0.7152*p[1]+0.0722*p[2])/255};for(const e of [document.body,document.documentElement]){if(!e)continue;const l=lum(getComputedStyle(e).backgroundColor);if(l!==null)return l<0.35}return false})()`;
 async function detectDark(t){   // у страницы своя тёмная тема (фон тёмный): принудительную не нужно
- if(!t||t.kind||cfg.siteDark!=='force')return;const wc=t.view.webContents;if(wc.isDestroyed())return;
+ if(!t||t.kind||cfg.siteDark!=='force')return;const wc=t.view.webContents;if(!wc||wc.isDestroyed())return;
  let o='';try{o=new URL(wc.getURL()).origin}catch{return}if(!/^https?:/i.test(o)||(cfg.darkSites||{})[o])return;
  try{const dark=await wc.executeJavaScript(DARK_PROBE),want=!dark;if(t.__darkOn!==want){t.__darkOn=want;wc.debugger.sendCommand('Emulation.setAutoDarkModeOverride',{enabled:want}).catch(()=>{})}}catch{}
 }
@@ -259,27 +259,31 @@ function pushTabs(){
   icons:Object.fromEntries([...new Set(tabs.filter(x=>!x.kind).map(x=>x.pid))].map(id=>[id,iconOf(id)]).filter(x=>x[1])),
   tabs:tabs.map(x=>({id:x.id,pid:x.pid,audible:!!x.audible,muted:!!x.muted,pinned:!!x.pinned,loading:!!(x.loading&&!x.kind&&x.ready!==false),sleep:!!x.deferred,fav:x.favId||'',title:x.kind?PAGES[x.kind].title:(x.title||x.url||'Новая вкладка'),color:col(x.pid),letter:x.kind?PAGES[x.kind].icon:nm(x.pid)[0].toUpperCase()}))});
 }
-async function newTab(pid,url,bg,afterId,defer){
+async function newTab(pid,url,bg,afterId,defer,guest){   // guest: всплывающее окно, созданное самим сайтом; в этом случае без единого await, чтобы вернуть его сразу
  const p=prof(pid);if(!p)return null;
  const W=curW;
  const part=W.incognito?'inc-'+W.uid+'-'+pid:'persist:p-'+pid,ses=session.fromPartition(part);hookDownloads(ses,pid,part);adblockSession(ses,pid,part);permSession(ses,pid,part);
  try{ses.setUserAgent(uaStr())}catch{}
+ try{if(!ses.__mbPre&&ses.registerPreloadScript){ses.__mbPre=true;ses.registerPreloadScript({type:'frame',filePath:path.join(__dirname,'ui','fp-preload.js')})}}catch(e){log('preload: '+e.message)}
  try{const sl=(ses.availableSpellCheckerLanguages||[]).filter(l=>/^(ru|en-US)$/.test(l));if(sl.length)ses.setSpellCheckerLanguages(sl)}catch{}   // у каждого профиля свои куки, кэш и хранилище
  let vpn=false;
  try{
-  if(needsTunnel(p)){const u=await tunnelFor(p);vpn=true;await ses.setProxy({proxyRules:u})}
+  if(guest){const tn=tunnels.get(pid);if(needsTunnel(p)&&tn){tn.n++;vpn=true}}   // подключение профиля уже настроено открывшей вкладкой
+  else if(needsTunnel(p)){const u=await tunnelFor(p);vpn=true;await ses.setProxy({proxyRules:u})}
   else if(p.proxy)await ses.setProxy({proxyRules:`${p.proxy.type}://${p.proxy.host}:${p.proxy.port}`});
   else await ses.setProxy({mode:'direct'});
  }catch(e){appDialog({title:'MultiBrowser',type:'error',message:e.message});return null}
- try{if((p.exts||[]).length)await loadExts(ses,p,part)}catch(e){log('ext: '+e.message)}
+ try{if(!guest&&(p.exts||[]).length)await loadExts(ses,p,part)}catch(e){log('ext: '+e.message)}
  useW(W);
- const v=new WebContentsView({webPreferences:{session:ses,contextIsolation:true,sandbox:true,autoplayPolicy:enabledIds(p).includes('b-novideoauto')?'document-user-activation-required':'no-user-gesture-required'}});
+ const v=guest?new WebContentsView(guest):new WebContentsView({webPreferences:{session:ses,contextIsolation:true,sandbox:true,autoplayPolicy:enabledIds(p).includes('b-novideoauto')?'document-user-activation-required':'no-user-gesture-required'}});
+ if(guest)guest.__view=v;
  const t={id:nextId++,pid,view:v,title:'',url:url||startUrl(p),vpn,ready:false,loading:true,W,blocked:0,seen:Date.now()};
  const ai=afterId?tabs.findIndex(x=>x.id===(W.anchor&&W.anchor.op===afterId?W.anchor.last:afterId)):-1;
  if(ai>=0){tabs.splice(ai+1,0,t);W.anchor={op:afterId,last:t.id}}else tabs.push(t);
  const wc=v.webContents;
  v.setBackgroundColor(pageBg());
- if(!(defer&&bg)){await primeTab(wc);if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null;t.primed=true;t.clearHist=true}try{wc.setBackgroundThrottling(!!cfg.ecoBg)}catch{}
+ if(guest){t.primed=true;t.opener=afterId}
+ else if(!(defer&&bg)){await primeTab(wc);if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null;t.primed=true;t.clearHist=true}try{wc.setBackgroundThrottling(!!cfg.ecoBg)}catch{}
  const on=(ev,fn)=>wc.on(ev,(...a)=>{if(!t.priming&&useW(t.W))fn(...a)}),once=(ev,fn)=>wc.once(ev,(...a)=>{if(!t.priming&&useW(t.W))fn(...a)});
  on('did-start-navigation',(e,u,inPlace,main)=>{if(main&&!inPlace){t.blocked=0;t.translated=false;if(t.badge){t.badge=0;updateBadges()}userDocStart(t,u);adCosmetics(t,u);applyDark(t,u);try{const o=new URL(u).origin;if(o!==t.__org){t.__org=o;t.favId='';t.favData=''}}catch{}}});
  on('context-menu',(e,pr)=>ctxMenu(t,pr));
@@ -299,23 +303,37 @@ async function newTab(pid,url,bg,afterId,defer){
  const mkReady=()=>{if(!t.ready&&useW(t.W)){t.ready=true;layout();pushTabs();if(t.id===active)focusSoon()}};   // страница показывается, когда готова: без белой вспышки
  once('dom-ready',()=>setTimeout(mkReady,60));setTimeout(mkReady,3500);
  on('did-start-loading',()=>{t.loading=true;pushTabs()});on('did-stop-loading',()=>{t.loading=false;mkReady();pushTabs()});
- {let pf=p;if(defer&&bg)ensureGeo(p).catch(()=>{});else pf=await ensureGeo(p,W);
+ if(guest&&guest.__fresh){const f=guest.__fresh;setImmediate(()=>loadSpoofed(t,f.url,f.how).catch(e=>log('popup: '+e.message)))}   // окно без связи с открывшей: грузим сами, после подмен
+ else if(guest)applyAll(t,p).catch(()=>{});   // всплывающее окно со связью: подмены в нём ставит предзагрузочный скрипт, остальное передаётся следом
+ else{let pf=p;if(defer&&bg)ensureGeo(p).catch(()=>{});else pf=await ensureGeo(p,W);
   if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null;   // окно или вкладку закрыли, пока ждали
   if(!(defer&&bg))await applyAll(t,pf);
   if(!useW(W)||!tabs.includes(t)||wc.isDestroyed())return null}   // страница не начнёт загружаться, пока не применены подмены
  touchProfile(p.id);
  on('dom-ready',()=>{runScripts(wc,pid,'dom-ready');setTimeout(()=>detectDark(t),250)});on('did-finish-load',()=>{runScripts(wc,pid,'load');setTimeout(()=>detectDark(t),400);setTimeout(()=>detectDark(t),2500)});
- wc.setWindowOpenHandler(({url:u,disposition:d})=>{useW(t.W);newTab(pid,u,d==='background-tab',t.id);return{action:'deny'}});
+ // всплывающие окна (вход через Google, Apple и т.п.) открываются вкладкой, но сохраняют связь с открывшей страницей
+ wc.setWindowOpenHandler(det=>{const {url:u,disposition:d,features}=det;useW(t.W);
+  if(!/^(https?:|about:blank|$)/i.test(u||'')||/(^|,)\s*(noopener|noreferrer)\b/i.test(features||'')){newTab(pid,u,d==='background-tab',t.id);return{action:'deny'}}
+  return{action:'allow',createWindow:opts=>{useW(t.W);
+   const nc=opts.webContents;   // нет своего процесса = связи с открывшей страницей не будет (ссылка «в новой вкладке», форма): такое окно грузим сами, после подмен
+   if(nc&&nc.getOSProcessId()===0&&/^https?:/i.test(u)){const how={};if(det.referrer&&det.referrer.url)how.httpReferrer=det.referrer;
+    if(det.postBody){how.postData=det.postBody.data;how.extraHeaders='content-type: '+det.postBody.contentType+(det.postBody.boundary?'; boundary='+det.postBody.boundary:'')}opts.__fresh={url:u,how}}
+   newTab(t.pid,u,d==='background-tab',t.id,false,opts).catch(e=>log('popup: '+e.message));
+   if(!opts.__view)throw new Error('popup tab not created');if(!opts.webContents&&/^https?:/i.test(u))opts.__view.webContents.loadURL(u);return opts.__view.webContents}};
+ });
+ wc.once('destroyed',()=>setTimeout(()=>{   // окно входа само закрылось (window.close): убираем вкладку и возвращаемся к открывшей
+  const W2=windows.find(w=>!w.dead&&w.tabs.includes(t));if(!W2||!useW(W2))return;const was=W2.active===t.id;closeTab(t.id);
+  if(was&&t.opener&&tabs.some(x=>x.id===t.opener)){setActive(t.opener);layout();pushTabs()}},0));
  on('page-title-updated',(e,s)=>{if(t.deferred||(t.clearHist&&s==='about:blank'))return;t.title=s;if(t.h)t.h.title=s;saveHistSoon();pushTabs()});
  on('did-navigate',(e,u)=>{if((t.deferred||t.clearHist)&&u==='about:blank')return;if(t.clearHist&&u!=='about:blank'){t.clearHist=false;try{wc.navigationHistory.clear()}catch{try{wc.clearHistory()}catch{}}}t.url=(t.failUrl&&/[\\/]ui[\\/]error\.html/.test(u))?t.failUrl:shownUrl(u);if(/^https?:/i.test(u)){let hh='';try{hh=new URL(u).hostname.replace(/^www\./,'')}catch{}addStat(pid,'pages',1,hh)}t.h=W.incognito?null:addHistory(pid,u);pushTabs()});
  on('did-navigate-in-page',(e,u,main)=>{t.url=shownUrl(u);if(main)t.h=W.incognito?null:addHistory(pid,u);pushTabs()});
  on('before-input-event',(e,i)=>{if(hotkey(i,wc))e.preventDefault()});
  on('found-in-page',(e,r)=>{if(t.id===active&&win&&!win.webContents.isDestroyed())win.webContents.send('find-result',{n:r.activeMatchOrdinal,total:r.matches})});
- win.contentView.addChildView(v);if(!bg||(active===null&&!defer))setActive(t.id);if(defer&&bg&&active!==t.id)t.deferred=t.url;else wc.loadURL(t.url);layout();pushTabs();return t;
+ win.contentView.addChildView(v);if(!bg||(active===null&&!defer))setActive(t.id);if(guest){}else if(defer&&bg&&active!==t.id)t.deferred=t.url;else wc.loadURL(t.url);layout();pushTabs();return t;
 }
 function closeTab(id){
- const i=tabs.findIndex(x=>x.id===id);if(i<0)return;const t=tabs[i];closedTabs.push({type:'tab',pid:t.pid,kind:t.kind||'',url:t.kind?'':(t.deferred||(t.priming||t.view.webContents.isDestroyed()?t.url:(t.view.webContents.getURL()||t.url)))});if(closedTabs.length>20)closedTabs.shift();tabs.splice(i,1);
- win.contentView.removeChildView(t.view);t.view.webContents.close();if(t.vpn)dropTunnel(t.pid);
+ const i=tabs.findIndex(x=>x.id===id);if(i<0)return;const t=tabs[i];closedTabs.push({type:'tab',pid:t.pid,kind:t.kind||'',url:t.kind?'':(t.deferred||(t.priming||!t.view.webContents||(!t.view.webContents||t.view.webContents.isDestroyed())?t.url:(t.view.webContents.getURL()||t.url)))});if(closedTabs.length>20)closedTabs.shift();tabs.splice(i,1);
+ win.contentView.removeChildView(t.view);try{const wc=t.view.webContents;if(wc&&!wc.isDestroyed())wc.close()}catch{}if(t.vpn)dropTunnel(t.pid);
  if(active===id)setActive(tabs.length?tabs[Math.max(0,i-1)].id:null);layout();pushTabs();
  if(!tabs.length&&windows.filter(x=>!x.dead).length>1)win.close();
  focusSoon();updateBadges();
@@ -356,7 +374,7 @@ const SESS=()=>path.join(DATA(),'session.json');
 function windowState(W){
  let bounds=null,max=false;try{max=W.win.isMaximized();bounds=max&&typeof W.win.getNormalBounds==='function'?W.win.getNormalBounds():W.win.getBounds()}catch{}
  return{uid:W.uid,mode:W.mode,active:W.tabs.findIndex(t=>t.id===W.active),bounds,max,
-  tabs:W.tabs.map(t=>({pid:t.pid,pinned:!!t.pinned,kind:t.kind||'',title:t.title||'',url:t.kind?'':(t.view.webContents.isDestroyed()?t.url:(t.view.webContents.getURL()||t.url))}))};
+  tabs:W.tabs.map(t=>({pid:t.pid,pinned:!!t.pinned,kind:t.kind||'',title:t.title||'',url:t.kind?'':((!t.view.webContents||t.view.webContents.isDestroyed())?t.url:(t.view.webContents.getURL()||t.url))}))};
 }
 function onScreen(b){try{return screen.getAllDisplays().some(d=>{const a=d.workArea;return b.x<a.x+a.width-80&&b.x+b.width>a.x+80&&b.y<a.y+a.height-60&&b.y+b.height>a.y+20})}catch{return true}}
 function applyWinState(W,w){   // как были окна при закрытии; без сохранённого состояния окно открывается на весь экран
@@ -505,7 +523,7 @@ function addHistory(pid,url){
 function pushBm(){
  const st={list:bookmarks.map(b=>({id:b.id,title:b.title,url:b.url,folder:b.folder||''})),bar:barRow(),chips:!!cfg.bmBar};
  for(const W of windows){if(W.dead)continue;if(!W.win.webContents.isDestroyed())W.win.webContents.send('bm-state',st);
-  for(const t of W.tabs)if(t.kind==='bookmarks'&&!t.view.webContents.isDestroyed())t.view.webContents.send('bm-changed')}
+  for(const t of W.tabs)if(t.kind==='bookmarks'&&!(!t.view.webContents||t.view.webContents.isDestroyed()))t.view.webContents.send('bm-changed')}
 }
 function bmToggle(){
  const w=pageWc(),t=cur();if(!w)return false;const url=w.getURL()||t.url;if(!/^(https?|file):/i.test(url))return false;
@@ -884,14 +902,14 @@ async function primeTab(wc){
   for(let i=0;i<50&&!wc.isDestroyed()&&wc.isLoading&&wc.isLoading();i++)await pause(20);await pause(10)}catch{}
 }
 const applyAll=(t,q)=>Promise.race([Promise.all([applyGeo(t.view.webContents,q),notifyDoc(t),fpDoc(t)]),pause(2500)]);
-async function loadSpoofed(t,u){   // первая загрузка вкладки, восстановленной лениво
+async function loadSpoofed(t,u,how){   // первая загрузка после подмен: лениво восстановленная вкладка или новое окно без связи с открывшей
  const wc=t.view.webContents;t.priming=true;
  try{await primeTab(wc);const q=prof(t.pid);if(q&&!wc.isDestroyed())await applyAll(t,q)}finally{t.priming=false}
  if(wc.isDestroyed())return;const now=wc.getURL?wc.getURL():'';
- if(!now||now==='about:blank'){t.primed=true;t.clearHist=true;wc.loadURL(u)}
+ if(!now||now==='about:blank'){t.primed=true;t.clearHist=true;wc.loadURL(u,how||{})}
 }
 async function setDocScript(t,key,source){
- const wc=t.view.webContents;if(wc.isDestroyed())return;t.ds=t.ds||{};t.dsq=t.dsq||{};const my=(t.dsq[key]=(t.dsq[key]||0)+1);
+ const wc=t.view.webContents;if(!wc||wc.isDestroyed())return;t.ds=t.ds||{};t.dsq=t.dsq||{};const my=(t.dsq[key]=(t.dsq[key]||0)+1);
  try{
   try{wc.debugger.attach('1.3')}catch{}
   const old=t.ds[key];delete t.ds[key];
@@ -941,7 +959,7 @@ async function reconnectProfile(pid){   // после смены подключ�
  }catch(e){appDialog({title:'MultiBrowser',type:'error',message:e.message})}
 }
 function sleepTab(t){   // страница заменяется пустой и загрузится заново, когда на вкладку вернёшься; активную вкладку не трогаем
- if(!t||t.kind||t.deferred||t.id===active||t.view.webContents.isDestroyed())return false;
+ if(!t||t.kind||t.deferred||t.id===active||(!t.view.webContents||t.view.webContents.isDestroyed()))return false;
  const wc=t.view.webContents,u=wc.getURL();if(!/^https?:/i.test(u))return false;
  t.deferred=u;t.url=u;try{wc.loadURL('about:blank')}catch{}pushTabs();return true;
 }
@@ -950,7 +968,7 @@ const BG_SCRIPTS=new Set(['b-claude-limit','b-claude-continue','b-keepalive','b-
 const DIRTY_JS="(()=>{for(const e of document.querySelectorAll('textarea,input,[contenteditable=true],[contenteditable=\"\"]')){const tag=e.tagName;if(tag==='INPUT'&&!/^(text|search|email|url|tel|number|password)$/i.test(e.type))continue;const f=tag==='TEXTAREA'||tag==='INPUT',v=f?e.value:e.textContent;if(v&&v.trim()&&(!f||v!==e.defaultValue))return true}return false})()";
 function keepAwake(W,t,auto){   // что не выгружается: открытая сейчас, закреплённая, со звуком, с фоновым скриптом; при автоматике ещё и сайты с уведомлениями
  if(t.kind||t.deferred||t.priming||t.id===W.active||t.pinned)return true;
- const wc=t.view.webContents;if(wc.isDestroyed())return true;
+ const wc=t.view.webContents;if(!wc||wc.isDestroyed())return true;
  try{if(wc.isCurrentlyAudible&&wc.isCurrentlyAudible())return true}catch{}
  const url=wc.getURL();if(!/^https?:/i.test(url))return true;
  const q=prof(t.pid);if(!q)return true;
@@ -979,12 +997,12 @@ const memKB=x=>(x&&x.memory&&(x.memory.privateBytes||x.memory.workingSetSize))||
 function memReport(){
  const m=typeof app.getAppMetrics==='function'?app.getAppMetrics():[],byPid=new Map(m.map(x=>[x.pid,x])),by={},rows=[];
  for(const x of m){const v=by[x.type]=by[x.type]||{n:0,kb:0};v.n++;v.kb+=memKB(x)}
- for(const W of windows){if(W.dead)continue;for(const t of W.tabs){const wc=t.view.webContents;if(wc.isDestroyed())continue;const x=byPid.get(wc.getOSProcessId?wc.getOSProcessId():0);let host='';try{host=new URL(t.deferred||wc.getURL()).hostname}catch{}
+ for(const W of windows){if(W.dead)continue;for(const t of W.tabs){const wc=t.view.webContents;if(!wc||wc.isDestroyed())continue;const x=byPid.get(wc.getOSProcessId?wc.getOSProcessId():0);let host='';try{host=new URL(t.deferred||wc.getURL()).hostname}catch{}
    rows.push({mb:x?Math.round(memKB(x)/1024):0,name:(prof(t.pid)||{}).name||t.kind||'?',host,sleep:!!t.deferred})}}
  return['--- память ---','Всего: '+Math.round(m.reduce((a,x)=>a+memKB(x),0)/1024)+' МБ · процессов: '+m.length+' · окон: '+windows.filter(w=>!w.dead).length+' · вкладок: '+rows.length+' (выгружено: '+rows.filter(r=>r.sleep).length+') · расширений: '+extList().length+' · усиленных профилей: '+running.size,
   ...Object.entries(by).map(([k,v])=>k+': '+Math.round(v.kb/1024)+' МБ ('+v.n+')'),...rows.sort((a,b)=>b.mb-a.mb).slice(0,12).map(r=>'  '+r.mb+' МБ · '+r.name+' · '+r.host+(r.sleep?' (выгружена)':''))].join('\n');
 }
-function reloadProfileTabs(pid){for(const W of windows){if(W.dead)continue;for(const t of W.tabs)if(!t.kind&&t.pid===pid&&!t.view.webContents.isDestroyed()){try{t.view.webContents.reload()}catch{}}}}
+function reloadProfileTabs(pid){for(const W of windows){if(W.dead)continue;for(const t of W.tabs)if(!t.kind&&t.pid===pid&&!(!t.view.webContents||t.view.webContents.isDestroyed())){try{t.view.webContents.reload()}catch{}}}}
 
 // ---------- свои тёмные диалоги вместо системных белых окон ----------
 let dlgN=0;const dlgs=new Map();
@@ -1407,7 +1425,7 @@ async function fileChooser(t,wc,m){   // окно выбора файла для
 }
 function tabByWc(wc){for(const W of windows)for(const t of W.tabs)if(!t.kind&&t.view.webContents===wc)return t;return null}
 function notifyDoc(t){const p=prof(t.pid);if(!p)return;return setDocScript(t,'notify',notifyShim({on:p.notify!==false,m:p.notifyPerms||{}}))}
-function notifyDocAll(pid){for(const W of windows){if(W.dead)continue;for(const t of W.tabs)if(!t.kind&&t.pid===pid&&!t.view.webContents.isDestroyed())notifyDoc(t)}}
+function notifyDocAll(pid){for(const W of windows){if(W.dead)continue;for(const t of W.tabs)if(!t.kind&&t.pid===pid&&!(!t.view.webContents||t.view.webContents.isDestroyed()))notifyDoc(t)}}
 function setNotifyPerm(t,val){
  const u=t.view.webContents.getURL();let o='';try{o=new URL(u).origin}catch{return}const l=load(),q=l.find(x=>x.id===t.pid);if(!q)return;
  q.notifyPerms=q.notifyPerms||{};if(val===null)delete q.notifyPerms[o];else q.notifyPerms[o]=val;save(l);notifyDocAll(t.pid);
@@ -1750,7 +1768,7 @@ function geoCoords(p0){const p={...p0,lastCheck:autoCheck(p0)||(p0.geoMode?p0.la
  const r=rng((p.seed||1)^0x51ed270b);
  return{latitude:+(c.lat+(r()-.5)*0.04).toFixed(5),longitude:+(c.lon+(r()-.5)*0.04).toFixed(5),accuracy:1000+Math.round(r()*2500)};
 }
-function regeoProfile(id){const q=prof(id);if(!q)return;for(const W of windows){if(W.dead)continue;for(const t of W.tabs){if(t.kind||t.pid!==id||t.view.webContents.isDestroyed())continue;try{applyGeo(t.view.webContents,q)}catch{}}}}
+function regeoProfile(id){const q=prof(id);if(!q)return;for(const W of windows){if(W.dead)continue;for(const t of W.tabs){if(t.kind||t.pid!==id||(!t.view.webContents||t.view.webContents.isDestroyed()))continue;try{applyGeo(t.view.webContents,q)}catch{}}}}
 function rng(seed){let a=(seed>>>0)||1;return()=>{a=(a+0x6D2B79F5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296}}
 function fpResolve(p){
  const r=rng((p.seed||1)^0x9e3779b9),pick=l=>l[Math.floor(r()*l.length)],f=p.fp||{};
@@ -1820,13 +1838,15 @@ function childTarget(wc,pid,ev){   // фоновые потоки и кадры 
 function fpDoc(t){const q=prof(t.pid);if(!q)return;return setDocScript(t,'fp',fpShim(fpResolve(q)))}
 async function reapplyFp(pid){   // после смены отпечатка, часового пояса или языка: новые значения для уже открытых вкладок
  const q=prof(pid);if(!q)return;const ps=[];
- for(const W of windows){if(W.dead)continue;for(const t of W.tabs){if(t.kind||t.pid!==pid||t.view.webContents.isDestroyed())continue;
+ for(const W of windows){if(W.dead)continue;for(const t of W.tabs){if(t.kind||t.pid!==pid||(!t.view.webContents||t.view.webContents.isDestroyed()))continue;
   const wc=t.view.webContents;ps.push(applyGeo(wc,q));try{wc.setWebRTCIPHandlingPolicy(rtcPolicy(q))}catch{}ps.push(fpDoc(t))}}
  await Promise.race([Promise.all(ps),new Promise(r=>setTimeout(r,2500))]);
  reloadProfileTabs(pid);
 }
 
 // ---------- IPC ----------
+ipcMain.on('mb-fp',e=>{   // запрос предзагрузочного скрипта; ответ обязателен, иначе страница ждала бы
+ let src='';try{const t=tabByWc(e.sender),q=t&&prof(t.pid);if(q)src=fpShim(fpResolve(q))}catch(x){log('mb-fp: '+x.message)}e.returnValue=src});
 H('list',()=>({profiles:view(),running:[...running.keys()]}));
 H('pickConf',async()=>{const r=await openDlg(win,{filters:[{name:'VPN-конфиг',extensions:['conf']}],properties:['openFile']});
  return r.canceled?null:{name:path.basename(r.filePaths[0]),text:fs.readFileSync(r.filePaths[0],'utf8')}});
@@ -2110,7 +2130,7 @@ H('statsReset',()=>{stats={days:{}};saveStatsNow();return true});
 H('freeMemory',()=>freeTabs({}));
 H('metrics',()=>{   // что сейчас занимает память и процессор
  const m=typeof app.getAppMetrics==='function'?app.getAppMetrics():[],byPid=new Map(m.map(x=>[x.pid,x])),rows=[],seen=new Set();
- for(const W of windows){if(W.dead)continue;for(const t of W.tabs){const wc=t.view.webContents;if(wc.isDestroyed())continue;const pid=typeof wc.getOSProcessId==='function'?wc.getOSProcessId():0,x=byPid.get(pid);if(pid)seen.add(pid);
+ for(const W of windows){if(W.dead)continue;for(const t of W.tabs){const wc=t.view.webContents;if(!wc||wc.isDestroyed())continue;const pid=typeof wc.getOSProcessId==='function'?wc.getOSProcessId():0,x=byPid.get(pid);if(pid)seen.add(pid);
   rows.push({tabId:t.id,win:windows.filter(w=>!w.dead).indexOf(W)+1,profile:t.kind?PAGES[t.kind].title:((prof(t.pid)||{}).name||'?'),color:t.kind?'#8b93a5':colorOf(t.pid),title:t.title||t.url||'',memMB:x?Math.round(memKB(x)/1024):0,cpu:x&&x.cpu?+x.cpu.percentCPUUsage.toFixed(1):0,deferred:!!t.deferred})}}
  const other=m.filter(x=>!seen.has(x.pid)).map(x=>({type:x.type,pid:x.pid,memMB:Math.round(memKB(x)/1024),cpu:x.cpu?+x.cpu.percentCPUUsage.toFixed(1):0}));
  return{tabs:rows,other,total:Math.round(m.reduce((a,x)=>a+memKB(x),0)/1024)}});

@@ -34,7 +34,7 @@ module.exports=async api=>{
  // подделка под чат claude.ai: для проверки скрипта «продолжить после лимита»
  const chat="<!doctype html><meta charset=\"utf-8\"><body><div data-testid=\"user-message\">скрипт для «Остановлено из-за лимита использования. Теперь можно попробовать снова.» и «Повторить попытку»</div><div><p>Ответ с цитатой: «Остановлено из-за лимита использования. Теперь можно попробовать снова.» "+"и ещё длинный текст ответа помощника. ".repeat(30)+"</p><button aria-label=\"Повторить\">↻</button></div><div id=\"slot\"></div><fieldset><div data-testid=\"chat-input\" class=\"ProseMirror\" contenteditable=\"true\" style=\"min-height:30px;width:400px;border:1px solid\"><p data-placeholder=\"Ответить Claude\"><br></p></div><button aria-label=\"Отправить отзыв\">o</button><button aria-label=\"Отправить сообщение\">↑</button></fieldset><script>window.sent=[];window.wrong=0;const ed=document.querySelector('[data-testid=chat-input]'),slot=document.getElementById('slot'),empty=ed.innerHTML;window.clearBox=()=>{ed.innerHTML=empty};document.querySelector('[aria-label=\"Отправить отзыв\"]').onclick=()=>{wrong++};document.querySelector('[aria-label=\"Отправить сообщение\"]').onclick=()=>{const v=ed.textContent.trim();if(v){sent.push(v);clearBox();slot.innerHTML=''}};window.limit=()=>{slot.innerHTML='<div><div><div><span><svg width=\"16\" height=\"16\"><title>info</title></svg></span><div><span>Остановлено из-за лимита использования.</span><span>Теперь можно попробовать снова.</span></div></div><div><div><button type=\"button\"><span>Повторить</span> <span>попытку</span></button></div></div></div></div>'}</script>";
  const serve=(q,s)=>{s.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});s.end(/\/deep/.test(q.url)?deep:/\/frame/.test(q.url)?frame:/\/chat/.test(q.url)?chat:page)};
- const proxy=http.createServer((q,s)=>{seen.push(q.url);if(/\/drop/.test(q.url)){q.socket.destroy();return}serve(q,s)});
+ const proxy=http.createServer((q,s)=>{if(/\/drop/.test(q.url)){seen.push(q.url);q.socket.destroy();return}if(q.method==='POST'){let b='';q.on('data',d=>b+=d);q.on('end',()=>{seen.push('POST '+q.url+' '+b);serve(q,s)});return}seen.push(q.url);serve(q,s)});
  proxy.on('connect',(q,sock)=>{sock.on('error',()=>{});sock.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')});
  const local=http.createServer(serve);
  const listen=srv=>new Promise(r=>srv.listen(0,'127.0.0.1',()=>r(srv.address().port)));
@@ -141,6 +141,25 @@ module.exports=async api=>{
    api.useW(W1);api.activate(a1.id);await sleep(1200);await loaded(a1.view.webContents);const em=await early(a1.view.webContents);
    check('выгруженная вкладка загружается снова с подменами',/mem1/.test(url(a1))&&em&&em.cores===6&&em.tz==='America/Edmonton',url(a1));
   }catch(e){check('освобождение памяти',false,e.message)}
+  // всплывающие окна входа: связь с открывшей страницей, подмены, формы
+  try{api.useW(W1);const o=await api.newTab(made.id,'http://smoke.test/opener');const ow=o.view.webContents;await loaded(ow);
+   const nextTab=async n=>{for(let i=0;i<60&&W1.tabs.length===n;i++)await sleep(100);const x=W1.tabs.find(y=>y.opener===o.id||W1.tabs.indexOf(y)===W1.tabs.indexOf(o)+1);await sleep(1200);if(x)await loaded(x.view.webContents);return x};
+   const probe=x=>js(x.view.webContents,'JSON.stringify({opener:!!window.opener,e:window.__early&&[__early.cores,__early.tz]})');
+   let n=W1.tabs.length;await js(ow,"window.addEventListener('message',e=>window.back=e.data);window.open('http://id.other.test/login','login','width=500,height=600');0");
+   let p1=await nextTab(n);const r1=p1&&await probe(p1);
+   check('окно входа сохраняет связь со страницей и получает подмены',r1==='{"opener":true,"e":[6,"America/Edmonton"]}',r1||'окно не открылось');
+   if(p1){await js(p1.view.webContents,"window.opener.postMessage('ok','*');0");await sleep(500);check('окно входа передаёт ответ открывшей странице',await js(ow,'window.back')==='ok');
+    const k=W1.tabs.length;await js(p1.view.webContents,'window.close();0');await sleep(1200);api.useW(W1);
+    check('после window.close окно убирается и открывшая вкладка снова на экране',W1.tabs.length===k-1&&W1.active===o.id,k+' → '+W1.tabs.length)}
+   api.useW(W1);api.activate(o.id);await sleep(300);n=W1.tabs.length;
+   await js(ow,"const a=document.createElement('a');a.href='http://id.other.test/link';a.target='_blank';document.body.appendChild(a);a.click();0");
+   const p2=await nextTab(n);const r2=p2&&await probe(p2);check('ссылка «в новой вкладке» получает подмены',r2==='{"opener":false,"e":[6,"America/Edmonton"]}',r2||'не открылась');
+   api.useW(W1);api.activate(o.id);await sleep(300);n=W1.tabs.length;const posts=seen.length;
+   await js(ow,"const f=document.createElement('form');f.method='post';f.target='_blank';f.action='http://id.other.test/form';f.innerHTML='<input name=q value=1>';document.body.appendChild(f);f.submit();0");
+   const p3=await nextTab(n);const r3=p3&&await probe(p3),sent=seen.slice(posts).filter(u=>/\/form/.test(u));
+   check('форма в новой вкладке отправляется один раз и с данными',sent.length===1&&/^POST .*q=1/.test(sent[0]),sent.join(' | '));
+   check('страница из формы получает подмены',r3==='{"opener":false,"e":[6,"America/Edmonton"]}',r3||'не открылась');
+  }catch(e){check('всплывающие окна',false,e.message)}
   const m=app.getAppMetrics();notes.push('\nПамять всего: '+Math.round(m.reduce((a,x)=>a+x.memory.workingSetSize,0)/1024)+' МБ, процессов: '+m.length+'.');
  }catch(e){check('проверка дошла до конца',false,(e&&e.stack)||e)}
  check('без сбоев во время проверки',!crashes.length,crashes[0]);
